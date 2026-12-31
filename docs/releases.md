@@ -13,8 +13,8 @@ signed in, check the release attestation and the downloaded file. Replace the
 example tag and filename with the version and package you selected.
 
 ```sh
-gh release verify v0.1.0 --repo Ovenling/Parchment
-gh release verify-asset v0.1.0 ./Parchment-0.1.0-x64-setup.exe --repo Ovenling/Parchment
+gh release verify v0.1.1 --repo Ovenling/Parchment
+gh release verify-asset v0.1.1 ./Parchment-0.1.1-x64-setup.exe --repo Ovenling/Parchment
 ```
 
 You can also compare the SHA-256 of one file with its entry in `SHA256SUMS`
@@ -25,7 +25,7 @@ from the same release. If you downloaded all release assets, run
 
 The Android artifact is one `parchment-VERSION.apk` for ARM64 phones and
 x86-64 emulators. It contains `ing.ovenl.parchment`, requires Android 9 or
-later and supports 16 KiB pages. Version 0.1.0 uses Android version code 1.
+later and supports 16 KiB pages. Version 0.1.1 uses Android version code 2.
 [Android blocks downgrades](https://developer.android.com/studio/publish/versioning)
 from builds with a higher code. An in-place update also requires a compatible
 signing identity. **Back up each workspace** before removing an existing
@@ -108,11 +108,11 @@ with the corresponding entry in `SHA256SUMS`.
 ## Windows 11 x64
 
 Download the unsigned per-user installer `Parchment-VERSION-x64-setup.exe`
-and `SHA256SUMS` from the same release. For example, verify the 0.1.0
+and `SHA256SUMS` from the same release. For example, verify the 0.1.1
 installer in PowerShell before running it.
 
 ```powershell
-$file = 'Parchment-0.1.0-x64-setup.exe'
+$file = 'Parchment-0.1.1-x64-setup.exe'
 $sha = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
 if ((Get-Content -LiteralPath SHA256SUMS) -notcontains "$sha  $file") {
     throw 'Installer checksum mismatch'
@@ -126,13 +126,13 @@ shortcuts, automatic startup, removal and local builds.
 ## Choose a Linux package
 
 Choose the x86-64 package for your distribution and version. The filenames
-below use Parchment 0.1.0 as an example.
+below use Parchment 0.1.1 as an example.
 
 | Distribution | File | Install or upgrade |
 | --- | --- | --- |
-| Debian 13 | `parchment_0.1.0-1-debian13_amd64.deb` | `sudo apt install ./parchment_0.1.0-1-debian13_amd64.deb` |
-| Ubuntu 26.04 | `parchment_0.1.0-1-ubuntu2604_amd64.deb` | `sudo apt install ./parchment_0.1.0-1-ubuntu2604_amd64.deb` |
-| Fedora 44 | `parchment-0.1.0-1.fc44.x86_64.rpm` | `sudo dnf install ./parchment-0.1.0-1.fc44.x86_64.rpm` |
+| Debian 13 | `parchment_0.1.1-1-debian13_amd64.deb` | `sudo apt install ./parchment_0.1.1-1-debian13_amd64.deb` |
+| Ubuntu 26.04 | `parchment_0.1.1-1-ubuntu2604_amd64.deb` | `sudo apt install ./parchment_0.1.1-1-ubuntu2604_amd64.deb` |
+| Fedora 44 | `parchment-0.1.1-1.fc44.x86_64.rpm` | `sudo dnf install ./parchment-0.1.1-1.fc44.x86_64.rpm` |
 
 [Verify the package](#verify-a-download) before installation. The manifest records
 the source revision, target container digests and package hashes. The RPM is unsigned.
@@ -179,7 +179,7 @@ Keep [immutable releases](https://docs.github.com/en/code-security/supply-chain-
 enabled in the repository settings and restrict version tag creation to trusted
 maintainers. Before tagging, check the [Android signing configuration](#android-release-signing)
 and increase the Android version code for each update. Push a tag such as
-`v0.1.0` to start [the release workflow](../.github/workflows/release.yml).
+`v0.1.1` to start [the release workflow](../.github/workflows/release.yml).
 The tag must match `v` followed by the exact three-part Cargo workspace version.
 
 Cachix is optional. Set the Actions variable `CACHIX_CACHE` to the cache
@@ -202,6 +202,10 @@ manifest, run ID and tag before creating or resuming a draft. It verifies the co
 set of uploaded files and their digests before publishing. After publication it
 checks GitHub's immutable flag, the tag, the assets and the release attestation.
 The repository setting enforces immutability at publication.
+
+The publisher retries draft lookup and attestation verification if GitHub
+needs time to show them. Each check allows up to two minutes of backoff.
+It never retries release creation, uploads or publication automatically.
 
 If an upload stops, rerun only the failed publish job from the same run to reuse
 the original files. The publisher uploads missing files and refuses conflicting,
@@ -228,7 +232,7 @@ For interactive testing, use a **fresh, disposable Windows account** with
 from the repository root.
 
 ```powershell
-.\packaging\windows\check-installer.ps1 -Installer .\Parchment-0.1.0-x64-setup.exe -Version 0.1.0 -CheckGui
+.\packaging\windows\check-installer.ps1 -Installer .\Parchment-0.1.1-x64-setup.exe -Version 0.1.1 -CheckGui
 ```
 
 `-CheckGui` opens Quick capture and the full editor on the same workspace,

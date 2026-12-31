@@ -239,8 +239,8 @@ jobs:
           test "$(git rev-parse HEAD)" = "$COMMIT"
           export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 is required}"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;36.1.0"
-          sdkmanager --sdk_root="$ANDROID_HOME" --channel=3 "ndk;$NDK_REVISION"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;36.1.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --channel=3 "ndk;$NDK_REVISION"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
             --target aarch64-linux-android,x86_64-linux-android
           cargo fetch --locked
@@ -303,7 +303,7 @@ jobs:
           test "${hash%% *}" = "$EXPECTED_SHA256"
           export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 is required}"
           export PATH="$JAVA_HOME/bin:$PATH"
-          sdkmanager --sdk_root="$ANDROID_HOME" "build-tools;36.1.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "build-tools;36.1.0"
           mkdir "$RUNNER_TEMP/verified-android"
       - name: Sign and check the release APK
         env:

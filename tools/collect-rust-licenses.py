@@ -99,12 +99,14 @@ def dependencies(target):
     return [p for _, p in sorted(packages.items()) if p["id"] not in workspace]
 
 
-def supplement(package, root):
+def supplement(package, root, roots):
     """Some published crates omit license files kept at the workspace root."""
     name = package["name"]
     license_id = package["license"]
     if name in {"ovenling-shortcut-editor", "ovenling-tray"}:
-        return "", [root.parent / "LICENSE"]
+        # Cargo vendor flattens the Git workspaces into sibling directories.
+        owner = "ovenling-ui" if name == "ovenling-tray" else "ovenling-hotkeys"
+        return "", [roots[owner] / "LICENSE"]
     repository = package["repository"] or ""
     upstream = DIRECTORY / "upstream"
     # These files are cached verbatim from the following upstream revisions.
@@ -173,7 +175,7 @@ def supplement(package, root):
     raise ValueError(f"Inspect {name} {package['version']} for missing license files")
 
 
-def notice(package):
+def notice(package, roots):
     root = Path(package["manifest_path"]).parent
     # two-face's binary grammar acknowledgements are shipped separately in
     # assets/syntax/ACKNOWLEDGEMENTS.txt as plain text.
@@ -189,7 +191,7 @@ def notice(package):
             files.append(path)
     header = ""
     if not any(f.parent == root for f in files):
-        header, extra = supplement(package, root)
+        header, extra = supplement(package, root, roots)
         files.extend(extra)
     declaration = package["license"]
     selected = selected_license(declaration, package["name"])
@@ -254,9 +256,20 @@ def notice(package):
     }
 
 
+def package_roots(packages):
+    return {p["name"]: Path(p["manifest_path"]).parent for p in packages}
+
+
+def notices(packages, *, exclude_ids=()):
+    roots = package_roots(packages)
+    for package in packages:
+        if package["id"] not in exclude_ids:
+            yield package, notice(package, roots)
+
+
 def bundled_sqlcipher(packages):
     """Read the version and grant from the locked SQLCipher amalgamation."""
-    roots = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
+    roots = package_roots(packages)
     sqlcipher = roots["libsqlite3-sys"] / "sqlcipher"
     source = (sqlcipher / "sqlite3.c").read_text(encoding="utf-8")
     cipher = re.search(r"^#define CIPHER_VERSION_NUMBER ([\d.]+)$", source, re.M)[1]
@@ -268,7 +281,7 @@ def bundled_sqlcipher(packages):
 
 def bundled_native(packages):
     """Android and Windows bundle OpenSSL in addition to SQLCipher."""
-    roots = {p["name"]: Path(p["manifest_path"]).parent for p in packages}
+    roots = package_roots(packages)
     openssl = roots["openssl-src"] / "openssl"
     version = dict(re.findall(
         r"^(MAJOR|MINOR|PATCH)=(\d+)$",
@@ -300,16 +313,15 @@ def main():
         records = bundled_native(arm)
         arm_ids = {p["id"] for p in arm}
         x86_ids = {p["id"] for p in x86}
-        for package in arm:
-            entry = notice(package)
+        for package, entry in notices(arm):
             if package["id"] not in x86_ids:
                 entry["arch"] = "aarch64"
             records.append(entry)
-        records.extend(dict(notice(p), arch="x86_64") for p in x86 if p["id"] not in arm_ids)
+        records.extend(dict(entry, arch="x86_64") for _, entry in notices(x86, exclude_ids=arm_ids))
         count = f"{len(arm)} ARM64 and {len(x86)} x86_64"
     elif args.windows:
         packages = dependencies("x86_64-pc-windows-gnu")
-        records = bundled_native(packages) + [notice(p) for p in packages]
+        records = bundled_native(packages) + [entry for _, entry in notices(packages)]
         count = len(packages)
     else:
         packages = dependencies("x86_64-unknown-linux-gnu")
@@ -321,7 +333,7 @@ def main():
                 raise SystemExit("Outdated SQLCipher notice. Run tools/collect-rust-licenses.py.")
         else:
             cipher_path.write_text(cipher, encoding="utf-8")
-        records = [notice(p) for p in packages]
+        records = [entry for _, entry in notices(packages)]
         count = len(records)
         hotkeys = next(p for p in packages if p["name"] == "ovenling-hotkeys")
         protocol = Path(hotkeys["manifest_path"]).parent / "protocols/xx-hotkey-v1.xml"
