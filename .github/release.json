@@ -1,0 +1,21 @@
+{
+  "app": "parchment",
+  "native": [
+    "debian13",
+    "ubuntu2604",
+    "fedora44",
+    "fedora45"
+  ],
+  "nixPackages": [
+    "parchment"
+  ],
+  "android": {
+    "applicationId": "ing.ovenl.parchment",
+    "versionCode": 1,
+    "abis": [
+      "arm64-v8a",
+      "x86_64"
+    ],
+    "signerSha256": "bd2bec0711da5bf9f8ce231bed87406b2cc4e30a707c115edea3d44a768fd22a"
+  }
+}

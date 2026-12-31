@@ -1,0 +1,13 @@
+[package]
+name = "parchmentd"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+description = "Background LAN synchronization daemon for Parchment"
+publish = false
+
+[dependencies]
+parchment-sync.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

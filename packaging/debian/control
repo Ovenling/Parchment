@@ -1,0 +1,21 @@
+Source: parchment
+Section: editors
+Priority: optional
+Maintainer: Yan Li <Yusyuriv@users.noreply.github.com>
+Build-Depends: debhelper-compat (= 13), pkg-config, python3,
+ libssl-dev, libfido2-dev, libfontconfig-dev, libcairo2-dev, libpango1.0-dev,
+ libwayland-dev, libxkbcommon-dev, libx11-dev, libgl-dev, libegl-dev
+Rules-Requires-Root: no
+Homepage: https://ovenl.ing/parchment/
+
+Package: parchment
+Architecture: amd64
+Depends: ${shlibs:Depends}, ${misc:Depends}, libwayland-client0, libwayland-cursor0,
+ libwayland-egl1, libx11-xcb1, libxcb1,
+ libxkbcommon0, libxkbcommon-x11-0, libegl1, libgl1, libx11-6, libxcursor1,
+ libxi6, libxrandr2, libxrender1, libxfixes3, fonts-dejavu-core,
+ poppler-utils, libsecret-tools, libnotify-bin, pulseaudio-utils, xdg-utils
+Recommends: ffmpeg
+Description: local notebook with editable blocks and database views
+ Write notes and organize pages in offline workspaces. Includes quick
+ capture, encrypted storage and an optional per-user LAN sync daemon.

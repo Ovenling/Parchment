@@ -1,0 +1,16 @@
+Parchment and parchmentd dynamically link the GNU C Library (glibc),
+including libc, the dynamic loader and, where needed, libm. The library
+and its use are covered by the GNU Lesser General Public License,
+version 2.1 or later. See LGPL-2.1.txt and glibc-LICENSES.txt for the
+license and additional component notices.
+
+Copyright (C) 2025 Free Software Foundation, Inc.
+Other files retain the copyrights of their respective contributors.
+There is no warranty, including for merchantability or fitness for a
+particular purpose.
+
+The installed version depends on the distribution. You may replace the
+library with an interface-compatible modified version and reverse engineer
+the application to debug those modifications.
+
+https://www.gnu.org/software/libc/

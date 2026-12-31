@@ -1,0 +1,21 @@
+Parchment dynamically links Cairo and its GObject integration
+(libcairo and libcairo-gobject). Parchment uses these libraries under
+the GNU Lesser General Public License, version 2.1, which covers the
+libraries and their use. See LGPL-2.1.txt. Upstream also offers the
+Mozilla Public License 1.1 as an alternative.
+
+Copyright © 2002 University of Southern California
+Copyright © 2005 Red Hat, Inc.
+Copyright © 2011 Intel Corporation
+
+Cairo GObject integration
+Copyright © 2010 Red Hat Inc.
+
+Additional copyrights belong to the contributors identified in the
+individual source files.
+
+The installed version depends on the distribution. You may replace these
+libraries with interface-compatible modified versions and reverse engineer
+the application to debug those modifications.
+
+https://cairographics.org/

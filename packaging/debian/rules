@@ -1,0 +1,21 @@
+#!/usr/bin/make -f
+export CARGO_PROFILE_RELEASE_LTO = thin
+export CARGO_PROFILE_RELEASE_CODEGEN_UNITS = 1
+
+%:
+	dh $@
+
+override_dh_auto_build:
+	cargo build --frozen --release --workspace --bins --features native-package
+
+override_dh_auto_test:
+	cargo test --frozen --release -p parchment-core -p parchment-sync -p parchmentd --features rusqlite/bundled-sqlcipher -- --test-threads=1
+
+override_dh_auto_install:
+	bash packaging/install-native.sh "$(CURDIR)/debian/parchment"
+
+override_dh_compress:
+	dh_compress -XREADME.md -Xlicenses/
+
+override_dh_installsystemduser:
+	dh_installsystemduser --no-enable

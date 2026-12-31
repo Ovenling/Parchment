@@ -1,0 +1,17 @@
+/target/
+/.devenv/
+/.direnv/
+/result
+/result-*
+
+# Keep Android signing credentials out of release source archives.
+*.keystore
+*.jks
+*.p12
+*.pfx
+keystore.properties
+
+# Local development files
+/.codex/
+/.agents/
+local.properties

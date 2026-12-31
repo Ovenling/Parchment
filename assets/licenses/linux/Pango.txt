@@ -1,0 +1,20 @@
+Parchment dynamically links Pango and PangoCairo (libpango-1.0 and
+libpangocairo-1.0) for PDF export and printing. These libraries and
+their use are covered by the GNU Lesser General Public License,
+version 2.1 or later. See LGPL-2.1.txt. The MIT license of the gtk-rs
+bindings applies separately.
+
+Pango
+Copyright (C) 1999 Red Hat Software
+Copyright (C) 2000, 2001, 2006 Red Hat Software
+Copyright (C) 2004 Red Hat, Inc.
+
+PangoCairo
+Copyright (C) 1999, 2004 Red Hat, Inc.
+
+Additional copyrights belong to the contributors identified in the
+individual source files. The installed versions depend on the distribution.
+You may replace these libraries with interface-compatible modified versions
+and reverse engineer the application to debug those modifications.
+
+https://gitlab.gnome.org/GNOME/pango

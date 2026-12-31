@@ -1,0 +1,38 @@
+Parchment page icons
+
+Lucide
+
+The 2,184 canonical icons are from lucide-static 1.91.0. Search includes
+the package's tags and 325 alternate names. The SVGs were rendered as
+transparent 72 × 72 PNGs with white strokes so the app can tint them.
+Copyright © 2026 Lucide Icons and Contributors. Some icons derive from
+Feather by Cole Bemis. See LICENSE-Lucide.txt for both licenses.
+https://lucide.dev/
+https://registry.npmjs.org/lucide-static/-/lucide-static-1.91.0.tgz
+SHA-256 98e0b4bf2995f4fcf356442c6dc6e66980c4d5d45f71a2635d01be1a0b327b5d
+
+Twemoji
+
+The 3,953 emoji in the picker use a catalog of 4,009 unmodified SVGs from
+the jdecked/twemoji community fork, v17.0.3, by Twitter, Inc., jdecked and
+other contributors.
+The graphics are licensed under Creative Commons Attribution 4.0
+International. See LICENSE-Twemoji.txt.
+https://github.com/jdecked/twemoji/tree/v17.0.3/assets/svg
+https://creativecommons.org/licenses/by/4.0/
+
+Unicode data
+
+The picker covers the fully qualified emoji and components in Emoji 17.0.
+Display order, names and search terms derive from Emoji 18.0 emoji-test.txt
+and the English annotations and derived annotations of
+Unicode CLDR 49. Copyright © 1991–2026 Unicode, Inc.
+See LICENSE-Unicode.txt.
+https://www.unicode.org/Public/17.0.0/emoji/emoji-test.txt
+https://www.unicode.org/Public/18.0.0/emoji/emoji-test.txt
+https://github.com/unicode-org/cldr/tree/release-49/common/annotations
+https://github.com/unicode-org/cldr/tree/release-49/common/annotationsDerived
+
+Each picker TSV row contains the icon key, display name and search terms.
+Lucide rows also include the byte length of the next PNG in lucide.bin.
+Emoji artwork is indexed by Unicode sequence in ../twemoji/pages.tsv.

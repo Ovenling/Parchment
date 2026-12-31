@@ -1,0 +1,15 @@
+[Unit]
+Description=Parchment background LAN synchronization
+ConditionUser=!@system
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/parchmentd
+Restart=on-failure
+RestartSec=5
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=true
+
+[Install]
+WantedBy=default.target

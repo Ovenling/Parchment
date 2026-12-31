@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Parchment
+Comment=Write pages and organize notes in databases
+Exec=parchment
+Icon=ing.ovenl.parchment
+Terminal=false
+Categories=Office;
+Keywords=Notes;Notebook;Pages;Database;
+StartupWMClass=ing.ovenl.parchment
+Actions=Capture;
+
+[Desktop Action Capture]
+Name=Quick capture
+Exec=parchment --capture
+Icon=ing.ovenl.parchment

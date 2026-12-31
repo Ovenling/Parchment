@@ -1,0 +1,21 @@
+Parchment dynamically links GLib, GObject and GIO (libglib-2.0,
+libgobject-2.0 and libgio-2.0). These libraries and their use are
+covered by the GNU Lesser General Public License, version 2.1 or later.
+See LGPL-2.1.txt. The MIT license of the gtk-rs bindings applies separately.
+
+GLib
+Copyright (C) 1995-1997 Peter Mattis, Spencer Kimball and Josh MacDonald
+Copyright 1998 Owen Taylor
+
+GObject
+Copyright (C) 1998-1999, 2000-2001 Tim Janik and Red Hat, Inc.
+
+GIO
+Copyright (C) 2006-2007 Red Hat, Inc.
+
+Additional copyrights belong to the contributors identified in the
+individual source files. The installed versions depend on the distribution.
+You may replace these libraries with interface-compatible modified versions
+and reverse engineer the application to debug those modifications.
+
+https://gitlab.gnome.org/GNOME/glib

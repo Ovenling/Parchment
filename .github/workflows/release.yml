@@ -1,0 +1,472 @@
+name: Parchment Linux, Windows and Android release
+
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+**']
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+concurrency:
+  group: parchment-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    if: ${{ !github.event.deleted }}
+    runs-on: ubuntu-24.04
+    outputs:
+      app: ${{ steps.plan.outputs.app }}
+      version: ${{ steps.plan.outputs.version }}
+      version_code: ${{ steps.plan.outputs.version_code }}
+      signer_sha256: ${{ steps.plan.outputs.signer_sha256 }}
+      commit: ${{ steps.plan.outputs.commit }}
+      native: ${{ steps.plan.outputs.native }}
+      packages: ${{ steps.plan.outputs.packages }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - id: plan
+        run: python3 packaging/release.py plan
+
+  nix:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      PACKAGES: ${{ needs.prepare.outputs.packages }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31
+        with:
+          install_url: https://releases.nixos.org/nix/nix-2.36.0/install
+          github_access_token: ${{ github.token }}
+          extra_nix_config: |
+            cores = 6
+            max-jobs = 1
+      - name: Install Cachix
+        if: github.event_name == 'push' && vars.CACHIX_CACHE != ''
+        continue-on-error: true
+        uses: cachix/cachix-action@3ba601ff5bbb07c7220846facfa2cd81eeee15a1 # v16
+        with:
+          name: ${{ vars.CACHIX_CACHE }}
+          authToken: ${{ secrets.CACHIX_READ_TOKEN }}
+          skipPush: true
+      - name: Check and build the flake
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          flake="github:$GITHUB_REPOSITORY/$COMMIT"
+          nix flake check "$flake" --no-update-lock-file --print-build-logs
+          mapfile -t attrs < <(jq -r '.[]' <<< "$PACKAGES")
+          targets=()
+          for attr in "${attrs[@]}"; do
+            target="$flake#packages.x86_64-linux.$attr"
+            test "$(nix eval --raw "$target.version" --no-update-lock-file)" = "$VERSION"
+            targets+=("$target")
+          done
+          nix build --no-link --no-update-lock-file --print-build-logs --json "${targets[@]}" > nix-build.json
+          jq -e 'length > 0 and all(.[]; .outputs.out | startswith("/nix/store/"))' nix-build.json
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-nix
+          path: nix-build.json
+          if-no-files-found: error
+          overwrite: true
+      - name: Push and pin release closures
+        if: github.event_name == 'push' && vars.CACHIX_CACHE != ''
+        continue-on-error: true
+        env:
+          CACHIX_CACHE: ${{ vars.CACHIX_CACHE }}
+          CACHIX_AUTH_TOKEN: ${{ secrets.CACHIX_AUTH_TOKEN }}
+        shell: bash
+        run: |
+          : "${CACHIX_AUTH_TOKEN:?Set CACHIX_AUTH_TOKEN or leave CACHIX_CACHE unset}"
+          repo_slug="${GITHUB_REPOSITORY#*/}"
+          while IFS= read -r path; do
+            cachix push "$CACHIX_CACHE" "$path"
+            cachix pin "$CACHIX_CACHE" "$repo_slug-$GITHUB_REF_NAME-${path##*/}" "$path"
+          done < <(jq -r '.[].outputs.out' nix-build.json | sort -u)
+
+  native:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.prepare.outputs.native) }}
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+      FORMAT: ${{ matrix.format }}
+      TARGET: ${{ matrix.target }}
+      IMAGE: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - name: Build and test in clean target containers
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          work=$(mktemp -d)
+          mkdir "$work/build" "$work/check" "$work/out"
+          git archive "$COMMIT" | tar -x -C "$work/build"
+          git archive "$COMMIT" | tar -x -C "$work/check"
+          SOURCE_DATE_EPOCH=$(git show -s --format=%ct "$COMMIT")
+          export SOURCE_DATE_EPOCH
+          docker pull --platform linux/amd64 "$IMAGE"
+          image_id=$(docker image inspect --format '{{.Id}}' "$IMAGE")
+          image_digest=$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE")
+          docker run --rm --platform linux/amd64 \
+            --mount "type=bind,src=$work/build,dst=/job/source" \
+            --mount "type=bind,src=$work/out,dst=/job/out" \
+            -e SOURCE_DATE_EPOCH -w /job/source "$image_id" \
+            bash packaging/build-native.sh "$FORMAT" "$VERSION" "$TARGET" /job/out
+          docker run --rm --platform linux/amd64 \
+            --mount "type=bind,src=$work/check,dst=/job/source" \
+            --mount "type=bind,src=$work/out,dst=/job/out,readonly" \
+            -w /job/source "$image_id" \
+            bash packaging/check-native.sh "$FORMAT" "$VERSION" "$TARGET" /job/out
+          python3 packaging/release.py collect "$work/out" "$RUNNER_TEMP/release-native" \
+            "$FORMAT" "$TARGET" "$image_digest" "$image_id"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-native-${{ matrix.target }}
+          path: ${{ runner.temp }}/release-native
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  windows:
+    name: Build Windows x64 installer
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+      RUSTUP_TOOLCHAIN: '1.97.1'
+      TARGET: x86_64-pc-windows-gnu
+      CARGO_BUILD_JOBS: '3'
+    outputs:
+      sha256: ${{ steps.candidate.outputs.sha256 }}
+      imports: ${{ steps.candidate.outputs.imports }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - name: Install the Windows GNU cross-toolchain and NSIS
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential perl nasm python3 jq nsis binutils-mingw-w64-x86-64 \
+            mingw-w64-x86-64-dev gcc-mingw-w64-x86-64-posix g++-mingw-w64-x86-64-posix
+          for tool in gcc g++; do
+            sudo update-alternatives --set "x86_64-w64-mingw32-$tool" "/usr/bin/x86_64-w64-mingw32-$tool-posix"
+          done
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET" --no-self-update
+          rustc --version
+          cargo fetch --locked
+      - name: Build and inspect the Windows payload
+        id: candidate
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/windows-target
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          bash packaging/windows/build.sh
+          for app in parchment parchmentd; do
+            binary="$CARGO_TARGET_DIR/$TARGET/release/$app.exe"
+            x86_64-w64-mingw32-objdump -p "$binary" > "$RUNNER_TEMP/$app.pe"
+            grep -Fq 'file format pei-x86-64' "$RUNNER_TEMP/$app.pe"
+            awk '/DLL Name:/ {print $3}' "$RUNNER_TEMP/$app.pe" > "$RUNNER_TEMP/$app.imports"
+            test -s "$RUNNER_TEMP/$app.imports"
+          done
+          imports=$(sort -fu "$RUNNER_TEMP"/{parchment,parchmentd}.imports | jq -Rsc 'split("\n") | map(select(length > 0))')
+          installer="$CARGO_TARGET_DIR/windows/Parchment-$VERSION-x64-setup.exe"
+          test -s "$installer"
+          hash=$(sha256sum "$installer")
+          printf 'sha256=%s\nimports=%s\n' "${hash%% *}" "$imports" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: windows-candidate
+          path: ${{ runner.temp }}/windows-target/windows/Parchment-${{ env.VERSION }}-x64-setup.exe
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  windows-check:
+    name: Verify Windows x64 installer
+    needs: [prepare, windows]
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+      EXPECTED_SHA256: ${{ needs.windows.outputs.sha256 }}
+      IMPORTS: ${{ needs.windows.outputs.imports }}
+    outputs:
+      sha256: ${{ steps.verify.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: windows-candidate
+          path: ${{ runner.temp }}/windows-candidate
+      - name: Validate dependencies, install, exercise and uninstall
+        id: verify
+        shell: pwsh
+        run: |
+          if ((git rev-parse HEAD) -cne $env:COMMIT) { throw 'Wrong checkout commit' }
+          $name = "Parchment-$($env:VERSION)-x64-setup.exe"
+          $installer = Join-Path $env:RUNNER_TEMP "windows-candidate/$name"
+          $hash = (Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($hash -cne $env:EXPECTED_SHA256) { throw 'Installer changed during transfer' }
+
+          # NSIS ships the two executables without third-party runtime DLLs.
+          $imports = @($env:IMPORTS | ConvertFrom-Json)
+          if (!$imports.Count) { throw 'Missing Windows import list' }
+          foreach ($dll in $imports) {
+            if ($dll -notmatch '^[a-z0-9_.+-]+\.dll$') { throw "Invalid DLL name: $dll" }
+            # Windows resolves API set contracts without a file on disk.
+            if ($dll -match '^(api|ext)-ms-') { continue }
+            $path = Join-Path ([Environment]::SystemDirectory) $dll
+            if (!(Test-Path -LiteralPath $path -PathType Leaf)) { throw "Missing system DLL: $dll" }
+          }
+
+          pwsh -NoProfile -NonInteractive -File ./packaging/windows/check-installer.ps1 -Installer $installer -Version $env:VERSION
+          if ($LASTEXITCODE -ne 0) { throw "Installer check exited with $LASTEXITCODE" }
+          $stage = Join-Path $env:RUNNER_TEMP 'verified-windows'
+          New-Item -ItemType Directory -Path $stage | Out-Null
+          $verified = Join-Path $stage $name
+          Copy-Item -LiteralPath $installer -Destination $verified
+          if ((Get-FileHash -LiteralPath $verified -Algorithm SHA256).Hash -ne $hash) {
+            throw 'Installer changed during validation'
+          }
+          "$hash  $name" | Set-Content -LiteralPath (Join-Path $stage 'SHA256SUMS') -Encoding ascii
+          @{
+            system = 'x86_64-windows'
+            name = $name
+            version = $env:VERSION
+            commit = $env:COMMIT
+            sha256 = $hash
+          } | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $stage 'build.json') -Encoding utf8NoBOM
+          "sha256=$hash" >> $env:GITHUB_OUTPUT
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-windows
+          path: ${{ runner.temp }}/verified-windows
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  android:
+    name: Build universal Android APK
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+      RUSTUP_TOOLCHAIN: '1.97.1'
+      CARGO_BUILD_JOBS: '3'
+      NDK_REVISION: '30.0.14904198'
+    outputs:
+      sha256: ${{ steps.candidate.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - name: Install the Android SDK, NDK and both Rust targets
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 is required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;36.1.0"
+          sdkmanager --sdk_root="$ANDROID_HOME" --channel=3 "ndk;$NDK_REVISION"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
+            --target aarch64-linux-android,x86_64-linux-android
+          cargo fetch --locked
+      - name: Build and verify the unsigned ARM64 and x86-64 APK
+        id: candidate
+        env:
+          CARGO_TARGET_DIR: ${{ runner.temp }}/android-target
+          CARGO_NET_OFFLINE: 'true'
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$NDK_REVISION"
+          python3 tools/collect-rust-licenses.py --android --check
+          bash android/build.sh --unsigned
+          apk="$CARGO_TARGET_DIR/android/parchment-unsigned.apk"
+          bash android/check-release.sh "$apk" "$VERSION" "$VERSION_CODE"
+          hash=$(sha256sum "$apk")
+          echo "sha256=${hash%% *}" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/android-target/android/parchment-unsigned.apk
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+          overwrite: true
+
+  android-sign:
+    name: Sign and verify Android APK
+    needs: [prepare, android]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.prepare.outputs.version }}
+      VERSION_CODE: ${{ needs.prepare.outputs.version_code }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+      PARCHMENT_SIGNER_SHA256: ${{ needs.prepare.outputs.signer_sha256 }}
+      EXPECTED_SHA256: ${{ needs.android.outputs.sha256 }}
+    outputs:
+      sha256: ${{ steps.verified.outputs.sha256 }}
+    steps:
+      - name: Require the public release certificate fingerprint
+        run: |
+          if [[ ! "$PARCHMENT_SIGNER_SHA256" =~ ^[0-9a-f]{64}$ ]]; then
+            echo "::error file=.github/release.json::Set android.signerSha256 to the release certificate SHA-256 (64 lowercase hex digits) before signing. The android-unsigned artifact is available."
+            exit 1
+          fi
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: android-unsigned
+          path: ${{ runner.temp }}/android-unsigned
+      - name: Verify the source and unsigned APK before signing
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          hash=$(sha256sum "$RUNNER_TEMP/android-unsigned/parchment-unsigned.apk")
+          test "${hash%% *}" = "$EXPECTED_SHA256"
+          export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 is required}"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          sdkmanager --sdk_root="$ANDROID_HOME" "build-tools;36.1.0"
+          mkdir "$RUNNER_TEMP/verified-android"
+      - name: Sign and check the release APK
+        env:
+          PARCHMENT_KEYSTORE_BASE64: ${{ secrets.PARCHMENT_KEYSTORE_BASE64 }}
+          PARCHMENT_KEYSTORE_PASSWORD: ${{ secrets.PARCHMENT_KEYSTORE_PASSWORD }}
+        run: |
+          export JAVA_HOME="$JAVA_HOME_17_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          bash android/sign-release.sh "$RUNNER_TEMP/android-unsigned/parchment-unsigned.apk" \
+            "$RUNNER_TEMP/verified-android/parchment-$VERSION.apk" "$VERSION" "$VERSION_CODE"
+      - name: Record the verified APK identity and checksum
+        id: verified
+        run: python3 packaging/release.py collect-android "$RUNNER_TEMP/verified-android"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: build-android
+          path: ${{ runner.temp }}/verified-android
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  assemble:
+    needs: [prepare, nix, native, windows-check, android-sign]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      release_sha256: ${{ steps.bundle.outputs.release_sha256 }}
+    env:
+      APP: ${{ needs.prepare.outputs.app }}
+      WINDOWS_SHA256: ${{ needs.windows-check.outputs.sha256 }}
+      ANDROID_SHA256: ${{ needs.android-sign.outputs.sha256 }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: build-*
+          path: ${{ runner.temp }}/release-inputs
+      - name: Export source for the SBOM
+        run: |
+          test "$(git rev-parse HEAD)" = "$COMMIT"
+          mkdir "$RUNNER_TEMP/release-source"
+          git archive "$COMMIT" | tar -x -C "$RUNNER_TEMP/release-source"
+      - name: Generate SPDX source SBOM
+        uses: anchore/sbom-action@17ae1740179002c89186b61233e0f892c3118b11 # v0.23.0
+        with:
+          path: ${{ runner.temp }}/release-source
+          syft-version: v1.42.2
+          format: spdx-json
+          output-file: ${{ runner.temp }}/source.spdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - name: Assemble source, packages and manifest
+        id: bundle
+        run: |
+          python3 packaging/release.py assemble "$RUNNER_TEMP/release-inputs" \
+            "$RUNNER_TEMP/release-assets" "$RUNNER_TEMP/source.spdx.json"
+          cd "$RUNNER_TEMP/release-assets"
+          sha256sum --check --strict SHA256SUMS
+          hash=$(sha256sum SHA256SUMS)
+          echo "release_sha256=${hash%% *}" >> "$GITHUB_OUTPUT"
+      - name: Attest release assets
+        if: github.event_name == 'push' && !github.event.repository.private
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: ${{ runner.temp }}/release-assets/*
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+          if-no-files-found: error
+          compression-level: 0
+          overwrite: true
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    needs: [prepare, assemble]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      attestations: read
+    env:
+      COMMIT: ${{ needs.prepare.outputs.commit }}
+      VERSION: ${{ needs.prepare.outputs.version }}
+      RELEASE_SHA256: ${{ needs.assemble.outputs.release_sha256 }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: ${{ env.COMMIT }}
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: release-assets
+          path: ${{ runner.temp }}/release-assets
+      - name: Upload, verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 packaging/release.py publish "$RUNNER_TEMP/release-assets"
