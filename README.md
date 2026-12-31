@@ -9,7 +9,7 @@ the Linux, Windows and Android downloads for one version.
 [Verify your download](docs/releases.md#verify-a-download) before installing.
 
 On x86-64 Linux, use the [native packages](docs/releases.md#choose-a-linux-package) for Debian 13,
-Ubuntu 26.04, Fedora 44 or Fedora 45. They install the editor, desktop
+Ubuntu 26.04 or Fedora 44. They install the editor, desktop
 launcher, Quick Capture action and optional per-user sync service.
 
 The flake targets x86_64 Linux. Both `packages.x86_64-linux` and `apps.x86_64-linux` export `default` and `parchment`. Run these commands from this directory with Nix flakes enabled.

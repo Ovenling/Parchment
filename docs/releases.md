@@ -2,7 +2,7 @@
 
 Download the package for your device from [GitHub Releases](https://github.com/Ovenling/Parchment/releases).
 While the repository is private, sign in with an account that has access.
-Each version has one immutable release with two DEBs, two RPMs,
+Each version has one immutable release with two DEBs, one RPM,
 a Windows installer and a signed Android APK. The four other assets are
 the source archive, `source.spdx.json`, `release-manifest.json` and `SHA256SUMS`.
 
@@ -18,8 +18,8 @@ gh release verify-asset v0.1.0 ./Parchment-0.1.0-x64-setup.exe --repo Ovenling/P
 ```
 
 You can also compare the SHA-256 of one file with its entry in `SHA256SUMS`
-from the same release. If you downloaded all 11 assets, run
-`sha256sum --check --strict SHA256SUMS` in their directory to check all ten entries.
+from the same release. If you downloaded all release assets, run
+`sha256sum --check --strict SHA256SUMS` in their directory to check every listed file.
 
 ## Android release signing
 
@@ -133,7 +133,6 @@ below use Parchment 0.1.0 as an example.
 | Debian 13 | `parchment_0.1.0-1-debian13_amd64.deb` | `sudo apt install ./parchment_0.1.0-1-debian13_amd64.deb` |
 | Ubuntu 26.04 | `parchment_0.1.0-1-ubuntu2604_amd64.deb` | `sudo apt install ./parchment_0.1.0-1-ubuntu2604_amd64.deb` |
 | Fedora 44 | `parchment-0.1.0-1.fc44.x86_64.rpm` | `sudo dnf install ./parchment-0.1.0-1.fc44.x86_64.rpm` |
-| Fedora 45 | `parchment-0.1.0-1.fc45.x86_64.rpm` | `sudo dnf install ./parchment-0.1.0-1.fc45.x86_64.rpm` |
 
 [Verify the package](#verify-a-download) before installation. The manifest records
 the source revision, target container digests and package hashes. The RPM is unsigned.
@@ -189,8 +188,8 @@ set the Actions secret `CACHIX_READ_TOKEN` to a read-only token. Set
 `CACHIX_AUTH_TOKEN` to a write token to upload and pin the Nix
 outputs after the tag build. Cache failures do not block the release.
 
-All jobs use the same commit. Assembly waits for the Nix build, all four Linux
-packages, the tested Windows installer and the verified signed APK. The
+All jobs use the same commit. Assembly waits for the Nix build, all three Linux
+packages, the Windows installer and the verified signed APK. The
 Windows and Android jobs pass their SHA-256 digests separately from
 the tested files. Assembly verifies each digest and produces one
 `release-assets` artifact and passes the SHA-256 of its checksum list
@@ -215,16 +214,14 @@ The workflow refuses to replace a published release. Corrections require a new v
 The Ubuntu build cross-compiles both executables for x86-64 with the
 Windows GNU toolchain and packages them with NSIS. Cargo supplies the
 version for the binaries, installer, uninstall entry and filename. The
-build checks the Windows license inventory and records the imported DLLs
-and the installer SHA-256.
+build checks the Windows license inventory and DLL import names. Assembly
+verifies the installer checksum and records the version, architecture,
+commit and SHA-256 in the release manifest.
 
-The Windows runner verifies system libraries and the transferred checksum.
-It installs silently, checks both executable versions, desktop and Start menu
-shortcuts, starts both commands, checks single-instance sync in the user
-session and verifies that reinstallation restores missing login sync. It removes
-the application and verifies that user data survives. Only the tested
-installer is passed on for assembly. The manifest records its version,
-architecture, commit and SHA-256. The candidate artifact is temporary.
+The manual PowerShell test installs silently, checks executable versions
+and shortcuts, starts both commands and checks single-instance sync.
+It verifies that reinstallation restores missing login sync and that
+uninstalling preserves user data.
 
 For interactive testing, use a **fresh, disposable Windows account** with
 64-bit PowerShell, a signed-in graphical desktop and the installer. Run this command
@@ -236,7 +233,7 @@ from the repository root.
 
 `-CheckGui` opens Quick capture and the full editor on the same workspace,
 checks that setup refuses to replace a running editor and verifies that
-silent uninstallation preserves the workspace. The hosted test omits this switch.
+silent uninstallation preserves the workspace.
 The script refuses an existing installation or profile. It leaves the test
 profile in place to verify preservation. Use a fresh account for another run.
 These checks exercise the sync process lifecycle without pairing devices.
@@ -262,7 +259,6 @@ with Docker and an empty, absolute directory in `work`. Set `target`,
 | debian13 | deb | debian:13 |
 | ubuntu2604 | deb | ubuntu:26.04 |
 | fedora44 | rpm | fedora:44 |
-| fedora45 | rpm | fedora:45 |
 
 ```sh
 target=debian13
@@ -285,7 +281,7 @@ docker run --rm --platform linux/amd64 -w /job/source \
 
 Local DEB filenames use `+` before the distribution name. Assembly changes
 that character to `-` for GitHub asset names. The internal package version
-is unchanged. Assembly requires the four verified native packages, the
-tested Windows installer, signed Android APK, Nix build
+is unchanged. Assembly requires the three verified native packages, the
+Windows installer, signed Android APK, Nix build
 metadata and an SPDX source inventory. It adds the source archive, `release-manifest.json` and
 `SHA256SUMS`.
