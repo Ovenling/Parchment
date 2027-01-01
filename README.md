@@ -29,6 +29,66 @@ Automatic discovery scans the Parchment data directory. Use **Ctrl+O** or `--wor
 
 Run `parchment --example` to explore Winter projects with the Recipe notebook open. It saves edits in a separate `example.sqlite3` alongside the default workspace. Change the budget or a supplier invoice to see the remaining amount update.
 
+## Install on NixOS
+
+These steps assume an existing NixOS flake. While the repository is private,
+Nix needs GitHub read access to `Ovenling/Parchment` even when using Cachix.
+
+**Without Cachix**, go straight to the installation steps below. Nix uses
+your configured caches and builds any missing packages locally.
+
+**With Cachix**, [enable the Ovenling cache](#enable-cachix-on-nixos) first.
+Then follow the same steps. On x86-64 Linux, Nix can download a matching
+build. Keep the app’s pinned inputs to maximize cache hits.
+
+Add this input at the top level of your system’s `flake.nix`.
+
+```nix
+inputs.parchment.url = "github:Ovenling/Parchment/v0.1.2";
+```
+
+Bind the inputs in your existing `outputs` function with
+`outputs = inputs@{ nixpkgs, ... }: ...`. Add the following entries to
+your host’s `nixpkgs.lib.nixosSystem` module list, keeping your other modules.
+
+```nix
+modules = [
+  ./configuration.nix
+  inputs.parchment.nixosModules.default
+  { services.parchment.enable = true; }
+];
+```
+
+From the flake directory, replace `HOST` with the name under
+`nixosConfigurations` and apply the configuration.
+
+```sh
+sudo nixos-rebuild switch --flake .#HOST
+```
+
+Keep the updated `flake.lock`. Launch **Parchment** from the application menu. The module also enables its user-session helpers.
+
+### Enable Cachix on NixOS
+
+This optional step trusts Ovenling’s signing key system-wide. Do it once
+for all Ovenling apps. Add these settings inside `configuration.nix`,
+appending to existing lists if present. The cache is public and needs no token.
+
+```nix
+nix.settings.substituters = [ "https://ovenling.cachix.org" ];
+nix.settings.trusted-public-keys = [
+  "ovenling.cachix.org-1:vqCffyVwImYT90BabnmfjphNsqCeiFj7KHYtrf/by10="
+];
+```
+
+Before adding the app, rebuild with your host name and check that both
+the URL and the signing key appear in the output.
+
+```sh
+sudo nixos-rebuild switch --flake .#HOST
+grep -F ovenling.cachix.org /etc/nix/nix.conf
+```
+
 ## Windows
 
 On Windows 11 x64, [verify the installer](docs/releases.md#windows-11-x64) from the release and run `Parchment-0.1.2-x64-setup.exe` for version 0.1.2. The installer is unsigned. Setup installs Parchment for the signed-in account under `%LOCALAPPDATA%\Programs\Parchment`. The Start menu includes **Parchment** and **Quick capture**. On the final screen, **Add a shortcut to the desktop** is checked by default. Close the editor before upgrading or uninstalling.

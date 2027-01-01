@@ -3,8 +3,11 @@
 Download the package for your device from [GitHub Releases](https://github.com/Ovenling/Parchment/releases).
 While the repository is private, sign in with an account that has access.
 Each version has one immutable release with two DEBs, one RPM,
-a Windows installer and a signed Android APK. The four other assets are
-the source archive, `source.spdx.json`, `release-manifest.json` and `SHA256SUMS`.
+a Windows installer and a signed Android APK. The three other assets are
+`source.spdx.json`, `release-manifest.json` and `SHA256SUMS`.
+
+GitHub provides the tagged application source as ZIP and tar.gz downloads.
+These generated downloads are outside the release manifest and `SHA256SUMS`.
 
 ## Verify a download
 
@@ -287,5 +290,5 @@ Local DEB filenames use `+` before the distribution name. Assembly changes
 that character to `-` for GitHub asset names. The internal package version
 is unchanged. Assembly requires the three verified native packages, the
 Windows installer, signed Android APK, Nix build
-metadata and an SPDX source inventory. It adds the source archive, `release-manifest.json` and
+metadata and an SPDX source inventory. It adds `release-manifest.json` and
 `SHA256SUMS`.

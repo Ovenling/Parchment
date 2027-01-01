@@ -371,7 +371,7 @@ jobs:
           output-file: ${{ runner.temp }}/source.spdx.json
           upload-artifact: false
           upload-release-assets: false
-      - name: Assemble source, packages and manifest
+      - name: Assemble packages and manifest
         id: bundle
         run: |
           python3 packaging/release.py assemble "$RUNNER_TEMP/release-inputs" \
