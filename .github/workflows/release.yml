@@ -226,7 +226,6 @@ jobs:
       COMMIT: ${{ needs.prepare.outputs.commit }}
       RUSTUP_TOOLCHAIN: '1.97.1'
       CARGO_BUILD_JOBS: '3'
-      NDK_REVISION: '30.0.14904198'
     outputs:
       sha256: ${{ steps.candidate.outputs.sha256 }}
     steps:
@@ -240,7 +239,17 @@ jobs:
           export JAVA_HOME="${JAVA_HOME_17_X64:?JDK 17 is required}"
           export PATH="$JAVA_HOME/bin:$PATH"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "platforms;android-36" "build-tools;36.1.0"
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --channel=3 "ndk;$NDK_REVISION"
+          ndk=$(<android/ndk-version)
+          [[ "$ndk" =~ ^[0-9]+[.][0-9]+[.][0-9]+$ ]]
+          ndk_root="$ANDROID_HOME/ndk/$ndk"
+          if [[ ! -f "$ndk_root/source.properties" ]]; then
+            "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" "ndk;$ndk"
+          fi
+          if ! grep -Fxq "Pkg.Revision = $ndk" "$ndk_root/source.properties"; then
+            echo "::error::Stable Android NDK $ndk is missing or has the wrong revision."
+            exit 1
+          fi
+          echo "ANDROID_NDK_ROOT=$ndk_root" >> "$GITHUB_ENV"
           rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --no-self-update \
             --target aarch64-linux-android,x86_64-linux-android
           cargo fetch --locked
@@ -252,7 +261,6 @@ jobs:
         run: |
           export JAVA_HOME="$JAVA_HOME_17_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/$NDK_REVISION"
           python3 tools/collect-rust-licenses.py --android --check
           bash android/build.sh --unsigned
           apk="$CARGO_TARGET_DIR/android/parchment-unsigned.apk"

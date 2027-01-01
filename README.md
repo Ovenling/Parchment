@@ -31,7 +31,7 @@ Run `parchment --example` to explore Winter projects with the Recipe notebook op
 
 ## Windows
 
-On Windows 11 x64, [verify the installer](docs/releases.md#windows-11-x64) from the release and run `Parchment-0.1.1-x64-setup.exe` for version 0.1.1. The installer is unsigned. Setup installs Parchment for the signed-in account under `%LOCALAPPDATA%\Programs\Parchment`. The Start menu includes **Parchment** and **Quick capture**. On the final screen, **Add a shortcut to the desktop** is checked by default. Close the editor before upgrading or uninstalling.
+On Windows 11 x64, [verify the installer](docs/releases.md#windows-11-x64) from the release and run `Parchment-0.1.2-x64-setup.exe` for version 0.1.2. The installer is unsigned. Setup installs Parchment for the signed-in account under `%LOCALAPPDATA%\Programs\Parchment`. The Start menu includes **Parchment** and **Quick capture**. On the final screen, **Add a shortcut to the desktop** is checked by default. Close the editor before upgrading or uninstalling.
 
 Uninstalling keeps your data by default. Checking **Also permanently delete all Parchment app data** removes all notebooks, attachments, settings, Quick Unlock records and sync state in [Parchment’s app folders](#desktop-settings-and-storage). Back up any notebooks you want to keep first. Workspaces saved elsewhere are kept. Upgrades and silent uninstalls keep your data.
 
@@ -79,7 +79,7 @@ On x86_64 Linux, use a Rust toolchain with the Android target, JDK 17, Python 3,
 
 ```sh
 sdkmanager "platforms;android-36" "build-tools;36.1.0" "platform-tools"
-sdkmanager --channel=3 "ndk;30.0.14904198"
+sdkmanager "ndk;$(cat android/ndk-version)"
 rustup target add aarch64-linux-android x86_64-linux-android
 ./android/build.sh arm64-v8a
 ./android/build.sh x86_64
@@ -87,7 +87,7 @@ rustup target add aarch64-linux-android x86_64-linux-android
 
 On NixOS, `devenv --profile android shell -- android-apk arm64-v8a` supplies the JDK and host build tools and uses the stable rustup toolchain. Install the Android targets for that toolchain first. The SDK and NDK tools need to run on the host, for example through nix-ld.
 
-To build the unsigned release candidate for both architectures, run `./android/build.sh --unsigned` or `devenv --profile android shell -- android-apk --unsigned` on NixOS. This uses the pinned r30 beta 1 NDK (30.0.14904198), reads the workspace version from Cargo and the Android version code from `.github/release.json`, and writes `android/parchment-unsigned.apk` under the target directory. It never reads or creates a signing key. The release workflow uses Rust 1.97.1 with both targets installed.
+To build the unsigned release candidate for both architectures, run `./android/build.sh --unsigned` or `devenv --profile android shell -- android-apk --unsigned` on NixOS. This uses the stable NDK pinned in `android/ndk-version` (30.0.16248370), reads the workspace version from Cargo and the Android version code from `.github/release.json`, and writes `android/parchment-unsigned.apk` under the target directory. It never reads or creates a signing key. The release workflow uses Rust 1.97.1 with both targets installed.
 
 Both development and release builds use the `android` Cargo profile. This profile inherits release settings, optimizes for size, uses link-time optimization with one code generation unit and aborts the affected process on a Rust panic. Android omits the desktop example notebook. The build compresses the icon search indexes and stores monochrome Lucide PNGs as grayscale with alpha. Individual icons still decode on demand.
 

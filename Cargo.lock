@@ -3133,7 +3133,7 @@ dependencies = [
 
 [[package]]
 name = "parchment"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "android-activity",
  "anyhow",
@@ -3193,7 +3193,7 @@ dependencies = [
 
 [[package]]
 name = "parchment-core"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "chrono",
@@ -3214,7 +3214,7 @@ dependencies = [
 
 [[package]]
 name = "parchment-sync"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -3241,7 +3241,7 @@ dependencies = [
 
 [[package]]
 name = "parchmentd"
-version = "0.1.1"
+version = "0.1.2"
 dependencies = [
  "parchment-sync",
  "tempfile",

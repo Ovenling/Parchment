@@ -45,10 +45,9 @@ read -r version code <<< "$versions"
 : "${ANDROID_HOME:?Set ANDROID_HOME to the Android SDK}"
 : "${JAVA_HOME:?Set JAVA_HOME to JDK 17}"
 if [[ $mode == --unsigned ]]; then
-    ndk=30.0.14904198
+    ndk=$(<android/ndk-version)
     ANDROID_NDK_ROOT=${ANDROID_NDK_ROOT:-"$ANDROID_HOME/ndk/$ndk"}
-    # The SDK manager identifies preview NDKs by their base revision.
-    if ! grep -Fxq -e "Pkg.BaseRevision = $ndk" -e "Pkg.Revision = $ndk" "$ANDROID_NDK_ROOT/source.properties"; then
+    if ! grep -Fxq "Pkg.Revision = $ndk" "$ANDROID_NDK_ROOT/source.properties"; then
         echo "Unsigned builds require Android NDK $ndk" >&2
         exit 1
     fi
