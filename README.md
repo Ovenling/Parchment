@@ -2,6 +2,8 @@
 
 Parchment is a native notebook for Linux, [Windows](#windows) and [Android](#android) from Ovenling, built with Rust and egui. Notes are pages of editable blocks. A database collects pages and shows them in tables, boards, and saved views embedded in other pages. The workspace lives in SQLite and works offline.
 
+![Parchment’s Projects table with the Recipe notebook page open beside it](docs/images/screenshot.webp)
+
 ## Install and launch
 
 Each [GitHub Release](https://github.com/Ovenling/Parchment/releases) groups
