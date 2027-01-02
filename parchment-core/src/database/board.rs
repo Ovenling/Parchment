@@ -44,7 +44,7 @@ impl View {
     pub(crate) fn remap_board_orders(
         &mut self,
         map: impl Fn(Id) -> Id,
-        records: &BTreeMap<Id, BTreeMap<Id, Value>>,
+        records: &SharedMap<BTreeMap<Id, Value>>,
     ) {
         if let Some(orders) = &mut self.board_orders {
             *orders = std::mem::take(orders)
@@ -280,7 +280,7 @@ mod tests {
     #[test]
     fn subgroup_drop_validates_both_axes_and_keeps_unrelated_cards_in_order() {
         let mut db = Collection::new("Board");
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let [a, b, c, d] = ["A", "B", "C", "D"].map(|name| db.add_record(&mut pages, name));
         let priority = db.add_property("Priority", PropertyKind::Select);
         db.properties[1].options = vec![Choice::new("High"), Choice::new("Low")];
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn dragging_changes_only_this_board_and_sort_can_be_restored() {
         let mut db = Collection::new("Projects");
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let [a, b, c] = ["A", "B", "C"].map(|name| db.add_record(&mut pages, name));
         let board = db.views[1].id;
         db.add_view("Another board", Layout::Board);
@@ -348,7 +348,7 @@ mod tests {
     #[test]
     fn hidden_cards_keep_their_order_and_unplaced_cards_are_appended() {
         let mut db = Collection::new("Projects");
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let [a, b, c, d] = ["A", "B", "C", "D"].map(|name| db.add_record(&mut pages, name));
         let board = db.views[1].id;
         assert!(db.move_board_card(board, &[a, b, c, d], d, None, Some(a)));
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn dragging_filtered_results_does_not_rank_cards_in_another_lane() {
         let mut db = Collection::new("Projects");
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let [a, b, c, d] = ["A", "B", "C", "D"].map(|name| db.add_record(&mut pages, name));
         let board = db.views[1].id;
         let status = db.properties[0].id;

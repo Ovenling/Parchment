@@ -616,7 +616,7 @@ pub(in crate::database_ui) fn chart(
     ui: &mut Ui,
     view: &View,
     db: &mut Collection,
-    pages: &mut BTreeMap<Id, Page>,
+    pages: &mut SharedMap<Page>,
     rows: ViewRows<'_>,
     height: f32,
     record: &mut RecordSelection,
@@ -676,7 +676,7 @@ pub(crate) fn preview_chart(
     ui: &mut Ui,
     view: &View,
     db: &Collection,
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
     ids: &[Id],
     computed: &ComputedValues,
     height: f32,
@@ -821,7 +821,7 @@ mod tests {
         let mut db = Collection::new("Sales");
         let amount = db.add_property("Amount", PropertyKind::Number);
         let date = db.add_property("Day", PropertyKind::Date);
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let [a, b, c, hidden] = ["A", "B", "C", "Hidden"].map(|s| db.add_record(&mut pages, s));
         let start = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
         let end = start.succ_opt().unwrap();
@@ -860,7 +860,7 @@ mod tests {
     fn all_three_charts_fit_in_a_split_pane() {
         let mut db = Collection::new("Readings");
         let quantity = db.add_property("Long heading for a derived metric", PropertyKind::Number);
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let id = db.add_record(&mut pages, "One");
         db.records
             .get_mut(&id)

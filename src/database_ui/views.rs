@@ -9,7 +9,7 @@ use crate::{
         View,
     },
     menu,
-    model::{Id, Page},
+    model::{Id, Page, SharedMap},
     theme::{self, Icon},
 };
 
@@ -26,7 +26,7 @@ fn summary(
     db: &Collection,
     properties: &[&Property],
     id: Id,
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
     computed: &ComputedValues,
 ) -> Summary {
     let mut values = String::new();
@@ -213,7 +213,7 @@ struct Actions {
 }
 
 struct CalendarRecords<'a> {
-    pages: &'a BTreeMap<Id, Page>,
+    pages: &'a SharedMap<Page>,
     db: &'a Collection,
     color_by: Option<&'a Property>,
     show_icons: bool,
@@ -472,7 +472,7 @@ pub(super) fn calendar(
     ui: &mut Ui,
     view: &View,
     db: &mut Collection,
-    pages: &mut BTreeMap<Id, Page>,
+    pages: &mut SharedMap<Page>,
     rows: ViewRows<'_>,
     height: f32,
     record: &mut RecordSelection,
@@ -1187,7 +1187,7 @@ fn record_button(
 #[test]
 fn week_expands_date_ranges_and_repeats_then_orders_by_local_time() {
     let mut db = Collection::new("Meetings");
-    let mut pages = BTreeMap::new();
+    let mut pages = SharedMap::default();
     let field = db.add_property("When", PropertyKind::Date);
     let [late, early, recurring, missing] =
         ["Late", "Early", "Series", "Inbox"].map(|name| db.add_record(&mut pages, name));
@@ -1263,7 +1263,7 @@ fn calendar_drags_preserve_click_target_and_move_only_on_release() {
         let ctx = egui::Context::default();
         theme::configure(&ctx);
         let mut db = Collection::new("Meetings");
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let field = db.add_property("When", PropertyKind::Date);
         let row = db.add_record(&mut pages, "Shift");
         db.views[0].period = period;
@@ -1344,7 +1344,7 @@ fn calendar_drags_preserve_click_target_and_move_only_on_release() {
 #[test]
 fn calendar_uses_the_chosen_select_field_and_leaves_unset_records_neutral() {
     let mut db = Collection::new("Projects");
-    let mut pages = BTreeMap::new();
+    let mut pages = SharedMap::default();
     let id = db.add_record(&mut pages, "Desk");
     let empty = db.add_record(&mut pages, "Shopping");
     let field = db.add_property("Priority", PropertyKind::Select);
@@ -1422,7 +1422,7 @@ fn page_icon_visibility_is_independent_of_record_color_and_layout() {
 #[test]
 fn calendar_summary_respects_visibility_order_and_currency() {
     let mut db = Collection::new("Projects");
-    let mut pages = BTreeMap::new();
+    let mut pages = SharedMap::default();
     let page = db.add_record(&mut pages, "Print storage");
     let budget = db.add_property("Budget", PropertyKind::Number);
     db.properties.last_mut().unwrap().currency = Some("€".into());

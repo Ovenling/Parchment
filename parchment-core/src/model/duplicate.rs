@@ -10,8 +10,8 @@ pub(crate) use merge::remap_locations;
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Bundle {
-    pub pages: BTreeMap<Id, Page>,
-    pub collections: BTreeMap<Id, Collection>,
+    pub pages: SharedMap<Page>,
+    pub collections: SharedMap<Collection>,
     /// A record copied on its own stays in its original database.
     pub record: Option<(Id, BTreeMap<Id, Value>)>,
 }
@@ -419,7 +419,7 @@ impl Bundle {
             view.remap_board_orders(map, &db.records);
             remap_view(view, map);
         }
-        let mut rows = BTreeMap::new();
+        let mut rows = SharedMap::default();
         for (record, cells) in std::mem::take(&mut db.records) {
             let mut values = BTreeMap::new();
             for (property, mut value) in cells {

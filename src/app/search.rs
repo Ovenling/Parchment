@@ -100,6 +100,7 @@ impl Search {
     pub(super) fn invalidate(&mut self) {
         self.results = None;
         self.dates = None;
+        self.completion.invalidate_locations();
     }
 
     pub(super) fn set_query(&mut self, ctx: &egui::Context, mut query: String) {

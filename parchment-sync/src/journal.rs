@@ -170,9 +170,9 @@ impl Journal {
         device: Id,
         context: &Vector,
         base: &Workspace,
-        current: &Workspace,
+        checked: &parchment_core::storage::ValidatedWorkspace,
     ) -> Result<(Dot, Vec<u8>)> {
-        current.validate()?;
+        let current = checked.snapshot();
         let mut journal = Self {
             tip: context.clone(),
             ..Default::default()

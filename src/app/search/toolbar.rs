@@ -79,7 +79,7 @@ fn advanced_items(ui: &mut Ui, picked: &mut Option<String>) {
     );
 }
 
-fn filters(ui: &mut Ui, w: &Workspace) -> Option<String> {
+fn filters(ui: &mut Ui, w: &Workspace, locations: &mut choices::Locations) -> Option<String> {
     let mut picked = None;
     menu::prepare(ui);
     if theme::touch(ui.ctx()) {
@@ -107,13 +107,14 @@ fn filters(ui: &mut Ui, w: &Workspace) -> Option<String> {
     }
     menu::submenu(ui, Icon::Folder, "In page or database", |ui| {
         ui.set_width(230.);
-        let items = choices::choices(w, "in", "");
+        let items = locations.all(w);
         egui::ScrollArea::vertical()
             .max_height((ui.ctx().content_rect().height() - 65.).clamp(80., 310.))
             .show_rows(ui, 30., items.len(), |ui, range| {
-                for item in &items[range] {
+                for location in &items[range] {
+                    let item = location.choice(w, false);
                     let label = if item.value.starts_with('"') {
-                        item.label.clone()
+                        item.label
                     } else {
                         format!("{} · {}", item.label, item.detail)
                     };
@@ -349,7 +350,7 @@ impl Search {
                             if tiny { "" } else { "Filters" },
                             filtered,
                         ))
-                        .ui(ui, |ui| filters(ui, w));
+                        .ui(ui, |ui| filters(ui, w, &mut self.completion.locations));
                         trigger
                             .accessible_name("Search filters")
                             .on_hover_text("Filters, Boolean operators and regular expressions");

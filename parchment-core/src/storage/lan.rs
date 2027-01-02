@@ -333,10 +333,10 @@ impl Store {
         )
     }
 
-    pub fn append_peer_checkpoint(
+    pub fn append_peer_checkpoint<'a>(
         &mut self,
         previous: &Workspace,
-        current: &Workspace,
+        current: impl Into<Revision<'a>>,
         last_page: Option<Id>,
         batch: (&[u8], &[u8]),
         settings: &[u8],
@@ -345,7 +345,7 @@ impl Store {
         let (header, entries) = batch;
         self.save_revision(
             previous,
-            current,
+            current.into(),
             last_page,
             None,
             Some((
@@ -401,6 +401,55 @@ mod tests {
             !bytes.windows(marker.len()).any(|w| w == marker),
             "{path:?}"
         );
+        Ok(())
+    }
+
+    #[test]
+    fn checkpoint_persists_cell_edits_and_moves_between_existing_collections() -> Result<()> {
+        use crate::database::{PropertyKind, Value};
+
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("notes");
+        let (mut store, empty, _) = Store::open(&path)?;
+        let mut original = empty.clone();
+        let mut source = Collection::new("Source");
+        let destination = Collection::new("Destination");
+        let (from, to) = (source.id, destination.id);
+        let column = source.add_property("Notes", PropertyKind::Text);
+        let edited = source.add_record(&mut original.pages, "Edited");
+        let moved = source.add_record(&mut original.pages, "Moved");
+        let removed = source.add_record(&mut original.pages, "Removed");
+        original.collections.insert(from, source);
+        original.collections.insert(to, destination);
+        store.save(&empty, &original, None)?;
+
+        let mut changed = original.clone();
+        changed
+            .collections
+            .get_mut(&from)
+            .unwrap()
+            .records
+            .get_mut(&edited)
+            .unwrap()
+            .insert(column, Value::Text("Updated".into()));
+        assert!(original.pages.shares_index(&changed.pages));
+        store.append_peer_checkpoint(&original, &changed, None, (BASE, b""), GRANT, None)?;
+        assert_eq!(Store::open_existing(&path)?.1, changed);
+
+        let mut next = changed.clone();
+        let source = next.collections.get_mut(&from).unwrap();
+        for row in [moved, removed] {
+            source.records.remove(&row);
+            source.tracking.stamps.remove(&row);
+        }
+        next.pages.remove(&removed);
+        let destination = next.collections.get_mut(&to).unwrap();
+        destination.records.insert(moved, BTreeMap::new());
+        destination.register_record(moved);
+        destination.add_record(&mut next.pages, "New");
+        store.append_peer_checkpoint(&changed, &next, None, (BASE, b""), GRANT, None)?;
+        drop(store);
+        assert_eq!(Store::open_existing(&path)?.1, next);
         Ok(())
     }
 

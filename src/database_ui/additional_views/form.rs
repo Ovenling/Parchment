@@ -59,7 +59,7 @@ impl Draft {
     fn submit(
         &self,
         db: &mut Collection,
-        pages: &mut BTreeMap<Id, Page>,
+        pages: &mut SharedMap<Page>,
         view: &View,
         targets: &RelationTargets,
     ) -> Result<Id> {
@@ -168,7 +168,7 @@ pub(in crate::database_ui) fn form(
     ui: &mut Ui,
     view: &View,
     db: &mut Collection,
-    pages: &mut BTreeMap<Id, Page>,
+    pages: &mut SharedMap<Page>,
     targets: &RelationTargets,
     rows: ViewRows<'_>,
     height: f32,
@@ -303,7 +303,7 @@ mod tests {
     fn cancel_discards_text_and_create_commits_one_record() {
         use egui::{Event, Pos2};
         let mut db = Collection::new("Requests");
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         db.add_view("New", Layout::Form);
         let mut view = db.views.last().unwrap().clone();
         view.visual.form_require_name = true;

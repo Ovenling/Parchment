@@ -218,7 +218,7 @@ fn warm_session_extends_the_saved_frontier_and_replays_offline_branches() -> Res
             peer: p.profile.id(),
             addr: p.profile.route.roster.member(p.profile.id())?.addr,
             roster: p.profile.route.roster.clone(),
-            data: remote.vault.since(&local.vault.vector())?,
+            data: remote.vault.since(&local.vault.vector())?.into(),
         };
         let staged = session
             .read(&d.profile, &d.store, &d.doc)?

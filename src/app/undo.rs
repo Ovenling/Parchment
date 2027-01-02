@@ -4,46 +4,24 @@
 use super::*;
 use crate::{
     database::{Stamp, Tracking, Value},
-    model::{Library, Page},
+    model::{Library, Page, SharedMap},
 };
 use std::{collections::BTreeMap, mem};
 
 type Delta<T> = BTreeMap<Id, Option<T>>;
 
-// Both maps are ordered. Walk them in lockstep so a one-row update doesn't
-// allocate a set of every key or look up every key in the opposite tree.
-fn changed<T: PartialEq>(
-    before: &BTreeMap<Id, T>,
-    after: &BTreeMap<Id, T>,
-    mut visit: impl FnMut(Id, Option<&T>, Option<&T>),
-) {
-    let mut new = after.iter().peekable();
-    for (&id, old) in before {
-        while let Some((&key, item)) = new.next_if(|&(&key, _)| key < id) {
-            visit(key, None, Some(item));
-        }
-        let current = new.next_if(|&(&key, _)| key == id).map(|(_, item)| item);
-        if current != Some(old) {
-            visit(id, Some(old), current);
-        }
-    }
-    for (&key, item) in new {
-        visit(key, None, Some(item));
-    }
-}
-
 fn remember<T: Clone + PartialEq>(
     patch: &mut Delta<T>,
-    before: &BTreeMap<Id, T>,
-    after: &BTreeMap<Id, T>,
+    before: &SharedMap<T>,
+    after: &SharedMap<T>,
 ) {
-    changed(before, after, |id, old, _| {
+    before.differences(after, |id, old, _| {
         // When typing is coalesced, retain the value before the first keystroke.
         patch.entry(id).or_insert_with(|| old.cloned());
     });
 }
 
-fn exchange<T>(patch: &mut Delta<T>, current: &mut BTreeMap<Id, T>) {
+fn exchange<T: Clone>(patch: &mut Delta<T>, current: &mut SharedMap<T>) {
     for (&id, prior) in patch {
         *prior = match prior.take() {
             None => current.remove(&id),
@@ -52,7 +30,7 @@ fn exchange<T>(patch: &mut Delta<T>, current: &mut BTreeMap<Id, T>) {
     }
 }
 
-fn update<T: Clone>(keys: &Delta<T>, base: &mut BTreeMap<Id, T>, now: &BTreeMap<Id, T>) {
+fn update<T: Clone>(keys: &Delta<T>, base: &mut SharedMap<T>, now: &SharedMap<T>) {
     for id in keys.keys() {
         if let Some(value) = now.get(id) {
             base.insert(*id, value.clone());
@@ -147,20 +125,21 @@ impl Edit {
 
     fn capture(&mut self, old: &Workspace, current: &Workspace) {
         remember(&mut self.pages, &old.pages, &current.pages);
-        changed(&old.collections, &current.collections, |id, prior, next| {
-            match (prior, next) {
-                (Some(a), Some(b)) => {
-                    self.collections
-                        .entry(id)
-                        .or_insert_with(|| Some(header(a)));
-                    self.rows.entry(id).or_default().capture(a, b);
+        old.collections
+            .differences(&current.collections, |id, prior, next| {
+                match (prior, next) {
+                    (Some(a), Some(b)) => {
+                        self.collections
+                            .entry(id)
+                            .or_insert_with(|| Some(header(a)));
+                        self.rows.entry(id).or_default().capture(a, b);
+                    }
+                    // Inserting or removing a database always starts its own step.
+                    _ => {
+                        self.collections.insert(id, prior.cloned());
+                    }
                 }
-                // Inserting or removing a database always starts its own step.
-                _ => {
-                    self.collections.insert(id, prior.cloned());
-                }
-            }
-        });
+            });
         if self.library.is_none() && old.library != current.library {
             self.library = Some(old.library.clone());
         }

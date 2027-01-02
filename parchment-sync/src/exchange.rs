@@ -2,7 +2,7 @@
 //! editor rechecks the current grants and adds any intervening local changes.
 use super::*;
 use journal::{Journal, Materialized};
-use parchment_core::storage::Store;
+use parchment_core::storage::{Revision, Store, ValidatedWorkspace};
 
 #[derive(Clone)]
 pub struct Round {
@@ -15,7 +15,7 @@ pub(super) struct Parcel {
     pub peer: Id,
     pub addr: SocketAddr,
     pub roster: Roster,
-    pub data: Vec<u8>,
+    pub data: vault::Batch,
 }
 #[derive(Default)]
 pub struct Report {
@@ -49,9 +49,7 @@ impl Round {
         );
         changed |= self.route.endpoints.insert(parcel.peer, parcel.addr) != Some(parcel.addr);
         if self.route.active() {
-            changed |= self
-                .vault
-                .extend(&Vault::batch(&parcel.data, &self.route)?)?;
+            changed |= parcel.data.extend(&mut self.vault, &self.route)?;
         }
         Ok(changed)
     }
@@ -67,7 +65,10 @@ pub struct Snapshot {
 type ReadJournal = Box<dyn FnOnce() -> Result<LanJournal> + Send>;
 enum Baseline {
     Stored(ReadJournal, Option<(i64, Id)>),
-    Verified { vault: Vault, doc: Arc<Workspace> },
+    Verified {
+        vault: Vault,
+        doc: ValidatedWorkspace,
+    },
 }
 
 /// One checkpoint per unlocked editor. Never transferred to the background
@@ -80,7 +81,7 @@ pub struct Session {
 struct Checkpoint {
     epoch: u64,
     profile: Profile,
-    doc: Arc<Workspace>,
+    doc: ValidatedWorkspace,
     vault: Vault,
 }
 
@@ -101,7 +102,11 @@ impl Session {
     ) -> Result<Vault> {
         if let Some(previous) = self.current(profile, store) {
             let mut vault = previous.vault.clone();
-            vault.capture_from(profile, Some(&previous.doc), doc)?;
+            if std::ptr::eq(previous.doc.snapshot().as_ref(), doc) {
+                return Ok(vault);
+            }
+            let checked = ValidatedWorkspace::check(Arc::new(doc.clone()), Some(&previous.doc))?;
+            vault.capture_from(profile, Some(previous.doc.snapshot()), &checked)?;
             Ok(vault)
         } else {
             let mut vault = Vault::read_journal(&store.lan_base()?, &profile.route)?;
@@ -133,6 +138,7 @@ struct Origin {
     profile: Profile,
     doc: Arc<Workspace>,
     session: bool,
+    checked: Option<ValidatedWorkspace>,
     stored: journal::Vector,
 }
 
@@ -182,7 +188,7 @@ struct Write {
     settings: Zeroizing<Vec<u8>>,
     header: Vec<u8>,
     entries: Vec<u8>,
-    workspace: Option<Arc<Workspace>>,
+    workspace: Option<ValidatedWorkspace>,
     receipt: Option<Id>,
 }
 
@@ -191,7 +197,7 @@ impl Write {
         profile: Profile,
         vault: &Vault,
         stored: &journal::Vector,
-        workspace: Option<Arc<Workspace>>,
+        workspace: Option<ValidatedWorkspace>,
         revision: i64,
     ) -> Result<Self> {
         Ok(Self {
@@ -205,11 +211,16 @@ impl Write {
     }
 
     fn save(&self, store: &mut Store, doc: &Arc<Workspace>, last: Option<Id>) -> Result<()> {
-        let current = self.workspace.as_ref().unwrap_or(doc);
+        let current = self
+            .workspace
+            .as_ref()
+            .map_or(doc, ValidatedWorkspace::snapshot);
         let last = last.filter(|id| current.pages.contains_key(id));
         store.append_peer_checkpoint(
             doc,
-            current,
+            self.workspace
+                .as_ref()
+                .map_or(Revision::Pending(doc), Revision::Checked),
             last,
             (&self.header, &self.entries),
             &self.settings,
@@ -221,7 +232,11 @@ impl Write {
 
 impl<T> Staged<T> {
     pub fn change(&self) -> Option<&Arc<Workspace>> {
-        self.write.as_ref()?.workspace.as_ref()
+        self.write
+            .as_ref()?
+            .workspace
+            .as_ref()
+            .map(ValidatedWorkspace::snapshot)
     }
 
     pub fn writes(&self) -> bool {
@@ -332,12 +347,12 @@ impl<T> Staged<T> {
             .write
             .as_ref()
             .and_then(|w| w.workspace.clone())
-            .unwrap_or_else(|| self.origin.doc.clone());
+            .or(self.origin.checked);
         if let Some(write) = self.write {
             *profile = write.profile.clone();
         }
         // Publish the checkpoint only after the CAS and durable write.
-        if let (Some(session), Some(vault)) = (session, self.checkpoint) {
+        if let (Some(session), Some(vault), Some(doc)) = (session, self.checkpoint, doc) {
             session.cached = profile.ready().then(|| Checkpoint {
                 epoch: store.lan_epoch(),
                 profile: profile.clone(),
@@ -379,6 +394,7 @@ impl Snapshot {
                 profile: profile.clone(),
                 doc: doc.clone(),
                 session: session.is_some(),
+                checked: None,
                 stored: journal::Vector::new(),
             },
             base,
@@ -404,10 +420,10 @@ impl Snapshot {
 
     fn load(mut self) -> Result<(Origin, Round, bool)> {
         let profile = &self.origin.profile;
-        let (mut vault, previous) = match self.base {
+        let (mut vault, baseline, receipt_matches) = match self.base {
             Baseline::Stored(read, receipt) => {
-                // Always verify packet and author signatures. A receipt
-                // only avoids decryption, decompression and DAG replay.
+                // A receipt avoids decryption and replay. Always verify the
+                // signatures and validate the first document of a session.
                 let vault = Vault::read_journal(&read()?, &profile.route)?;
                 let verified = match receipt {
                     Some((revision, tag)) if revision <= self.origin.revision => {
@@ -415,16 +431,22 @@ impl Snapshot {
                     }
                     _ => false,
                 };
-                (vault, verified.then(|| self.origin.doc.clone()))
+                (vault, None, verified)
             }
-            Baseline::Verified { vault, doc } => (vault, Some(doc)),
+            Baseline::Verified { vault, doc } => (vault, Some(doc), false),
         };
         self.origin.stored = vault.vector();
-        let changed = if self.origin.session || previous.is_some() {
-            // Re-attest a verified frontier after an independent save, even
-            // when there is no new entry. Conflicts still require review.
-            vault.capture_from(profile, previous.as_deref(), &self.origin.doc)?
-                || previous.is_none() && !vault.pending()
+        let changed = if self.origin.session || receipt_matches {
+            let checked = ValidatedWorkspace::check(self.origin.doc.clone(), baseline.as_ref())?;
+            let previous = if receipt_matches {
+                Some(self.origin.doc.as_ref())
+            } else {
+                baseline.as_ref().map(|doc| doc.snapshot().as_ref())
+            };
+            let captured = vault.capture_from(profile, previous, &checked)?;
+            self.origin.checked = Some(checked);
+            // Re-attest an independently saved frontier even without a new entry.
+            captured || previous.is_none() && !vault.pending()
         } else {
             vault.capture(profile, &self.origin.doc)?
         };
@@ -578,7 +600,11 @@ fn finish(
                 next,
                 &vault,
                 &origin.stored,
-                applied.workspace.clone(),
+                applied
+                    .workspace
+                    .clone()
+                    .map(|doc| ValidatedWorkspace::check(doc, origin.checked.as_ref()))
+                    .transpose()?,
                 origin.revision,
             )
         })
@@ -621,7 +647,10 @@ pub fn resolve(
                     profile.clone(),
                     &vault,
                     &known,
-                    workspace.clone(),
+                    workspace
+                        .clone()
+                        .map(|doc| ValidatedWorkspace::check(doc, None))
+                        .transpose()?,
                     store.lan_revision(),
                 )?
                 .save(store, doc, last)?;

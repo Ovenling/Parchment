@@ -250,7 +250,7 @@ mod tests {
         map.nodes[1].x = -128;
         map.nodes[1].y = 50;
         map.nodes[1].size = Some([300, 124]);
-        let changes = PageChange::between(&original, &edited);
+        let changes = PageChanges::between(&original, &edited).changes;
         assert_eq!(changes.len(), 1);
         assert!(changes[0].edited && changes[0].metadata && !changes[0].blocks);
         store.save(&original, &edited, Some(id))?;
@@ -334,8 +334,8 @@ mod tests {
         let mut edited = w.clone();
         edited.pages.get_mut(&id).unwrap().title = "Two".into();
         let tx = store.connection.transaction()?;
-        capture_changes(&tx, &PageChange::between(&w, &edited), 100)?;
-        capture_changes(&tx, &PageChange::between(&edited, &w), 101)?;
+        capture_changes(&tx, &PageChanges::between(&w, &edited).changes, 100)?;
+        capture_changes(&tx, &PageChanges::between(&edited, &w).changes, 101)?;
         assert_eq!(
             tx.query_row("SELECT count(*) FROM page_versions", [], |r| r
                 .get::<_, i64>(0))?,
@@ -344,7 +344,7 @@ mod tests {
         for i in 1..=AUTO_LIMIT {
             capture_changes(
                 &tx,
-                &PageChange::between(&edited, &w),
+                &PageChanges::between(&edited, &w).changes,
                 100 + i * INTERVAL_MS,
             )?;
         }

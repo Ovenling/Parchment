@@ -38,16 +38,55 @@ pub(super) fn begin<'a>(
 // Only rich text may differ. The original workspace passed validation; no
 // ownership, schedules, record values or cross-page IDs can change here.
 fn only_text(old: &Page, new: &Page) -> bool {
-    if old.blocks.len() != new.blocks.len() {
-        return false;
+    old.title == new.title && text_or_title(old, new)
+}
+
+pub(super) fn text_or_title(old: &Page, new: &Page) -> bool {
+    // Exhaustive patterns force new fields to be classified before the
+    // fast path can bypass workspace validation.
+    macro_rules! same_except {
+        ($ty:ident, $a:expr, $b:expr, [$($skip:ident),+], $($field:ident),+) => {{
+            let $ty { $($skip: _,)+ $($field),+ } = $a;
+            $( $field == &$b.$field )&&+
+        }};
     }
-    let mut candidate = old.clone();
-    for (b, edit) in candidate.blocks.iter_mut().zip(&new.blocks) {
-        if b.text != edit.text {
-            b.text.clone_from(&edit.text);
-        }
-    }
-    candidate == *new
+    same_except!(
+        Page,
+        old,
+        new,
+        [blocks, title],
+        id,
+        parent,
+        icon,
+        cover,
+        position,
+        mind_map,
+        trashed,
+        wide,
+        locked
+    ) && old.blocks.len() == new.blocks.len()
+        && old.blocks.iter().zip(&new.blocks).all(|(a, b)| {
+            same_except!(
+                Block,
+                a,
+                b,
+                [text],
+                id,
+                depth,
+                kind,
+                embedded_blocks,
+                background,
+                callout_icon,
+                progress,
+                folded,
+                reminder,
+                widget,
+                secondary,
+                attachment,
+                bookmark,
+                previous_bookmark
+            )
+        })
 }
 
 pub struct SaveReceipt {
@@ -167,4 +206,19 @@ impl Store {
         self.revision = receipt.revision;
         Ok(())
     }
+}
+
+#[test]
+fn note_fast_path_permits_only_top_level_text_edits() {
+    let old = Page::new("Note");
+    let mut new = old.clone();
+    new.blocks[0].text = crate::model::RichText::from_plain("Changed");
+    assert!(only_text(&old, &new));
+    new.locked = true;
+    assert!(!only_text(&old, &new));
+    new.locked = false;
+    new.blocks[0].folded = true;
+    assert!(!only_text(&old, &new));
+    new.blocks.clear();
+    assert!(!only_text(&old, &new));
 }

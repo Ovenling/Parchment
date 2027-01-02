@@ -5,7 +5,7 @@ use eframe::egui::{self, Atom, Button, RichText, ScrollArea, Ui};
 use crate::{
     database::{Property, PropertyKind, Value},
     menu,
-    model::{Id, Page, Workspace},
+    model::{Id, Page, SharedMap, Workspace},
     theme::{self, Icon},
 };
 
@@ -46,14 +46,14 @@ impl RelationTargets {
         &self.hidden
     }
 
-    pub(super) fn names(&self, ids: &[Id], pages: &BTreeMap<Id, Page>) -> String {
+    pub(super) fn names(&self, ids: &[Id], pages: &SharedMap<Page>) -> String {
         ids.iter()
             .map(|&id| self.record_label(id, pages, None))
             .collect::<Vec<_>>()
             .join(", ")
     }
 
-    fn record_label(&self, id: Id, pages: &BTreeMap<Id, Page>, current: Option<Id>) -> String {
+    fn record_label(&self, id: Id, pages: &SharedMap<Page>, current: Option<Id>) -> String {
         match pages.get(&id) {
             Some(page) if self.is_hidden(id) => format!("{} (in Trash)", page.display_title()),
             Some(page) if current == Some(id) => format!("{} (this record)", page.display_title()),
@@ -186,7 +186,7 @@ impl Choices {
         ids: &[Id],
         property: &Property,
         current: Id,
-        pages: &BTreeMap<Id, Page>,
+        pages: &SharedMap<Page>,
         targets: &RelationTargets,
         query: &str,
     ) -> Self {
@@ -236,7 +236,7 @@ fn cell_button(
     ids: &[Id],
     label: &str,
     width: f32,
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
     targets: &RelationTargets,
 ) -> egui::Response {
     let (icon, title, color) = if let Some(&first) = ids.first() {
@@ -300,7 +300,7 @@ pub(super) fn cell(
     value: Option<&Value>,
     width: f32,
     current: Id,
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
     targets: &RelationTargets,
 ) -> Option<Option<Value>> {
     let ids = match value {
@@ -529,7 +529,7 @@ fn group_header(ui: &mut Ui, label: &str, count: String, clear: bool) -> bool {
 fn candidate_button(
     ui: &mut Ui,
     item: &Candidate,
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
     linked: bool,
     active: bool,
 ) -> bool {
@@ -638,7 +638,7 @@ impl LinkedRecords {
     pub(super) fn show(
         &self,
         ui: &mut Ui,
-        pages: &BTreeMap<Id, Page>,
+        pages: &SharedMap<Page>,
         page: Id,
         record: &mut super::RecordSelection,
     ) {
@@ -656,7 +656,7 @@ fn record_links_section(
     ui: &mut Ui,
     label: &str,
     ids: &[Id],
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
     record: &mut super::RecordSelection,
 ) {
     if ids.is_empty() {
@@ -726,7 +726,7 @@ mod tests {
             let output = ctx.run_ui(RawInput::default(), |ui| {
                 menu::style(ui.style_mut());
                 ui.set_width(312.0);
-                candidate_button(ui, &item, &BTreeMap::new(), false, active);
+                candidate_button(ui, &item, &Default::default(), false, active);
                 size = ui.min_size();
             });
             let tinted = output

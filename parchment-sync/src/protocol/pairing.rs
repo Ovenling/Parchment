@@ -9,7 +9,7 @@ use crate::{
 };
 use parchment_core::storage::Store;
 
-pub const TIMEOUT: Duration = Duration::from_secs(60);
+pub const TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// Expected endings are distinct from errors in an existing sync session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -56,6 +56,16 @@ struct Link {
 }
 
 impl Link {
+    // All user decisions share one deadline, which can outlast a normal sync frame.
+    fn response<T: serde::de::DeserializeOwned>(&mut self, max: usize) -> Result<T> {
+        let remaining = self.until.saturating_duration_since(Instant::now());
+        let bytes = self.channel.recv_with_timeout(max, remaining);
+        ensure!(Instant::now() < self.until, Ended::Expired);
+        Ok(serde_json::from_slice(&Zeroizing::new(
+            bytes.context(Ended::Cancelled)?,
+        ))?)
+    }
+
     fn check(&self) -> Result<()> {
         ensure!(Instant::now() < self.until, Ended::Expired);
         self.connected()
@@ -219,13 +229,12 @@ impl Connect {
                 signature,
             },
         )?;
-        let approval: Approval =
-            serde_json::from_slice(&channel.recv(1024).context(Ended::Cancelled)?)?;
-        verify(&channel, &self.peer, &self.local, &approval.signature)?;
-        let link = Link {
+        let mut link = Link {
             channel,
             until: self.until,
         };
+        let approval: Approval = link.response(1024)?;
+        verify(&link.channel, &self.peer, &self.local, &approval.signature)?;
         link.check()?;
         Ok(Accepted {
             link,
@@ -267,7 +276,7 @@ impl Invitation {
         )?)?;
         let enrollment = browser.into_enrollment();
         send(&mut self.link.channel, &Approval { signature })?;
-        let preview: Preview = header(&mut self.link.channel).context(Ended::Cancelled)?;
+        let preview: Preview = self.link.response(HEADER)?;
         self.link.check()?;
         preview.validate(&self.peer)?;
         Ok(Review {
@@ -333,7 +342,7 @@ impl Accepted {
         };
         preview.validate(&self.local)?;
         send(&mut self.link.channel, &preview)?;
-        let request: Selection = header(&mut self.link.channel).context(Ended::Cancelled)?;
+        let request: Selection = self.link.response(HEADER)?;
         self.link.check()?;
         let member = &request.member;
         ensure!(

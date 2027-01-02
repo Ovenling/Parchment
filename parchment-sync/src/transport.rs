@@ -203,31 +203,49 @@ impl Channel {
     }
 
     pub(crate) fn recv(&mut self, max: usize) -> Result<Vec<u8>> {
+        self.recv_with_timeout(max, FRAME_TIMEOUT)
+    }
+
+    pub(crate) fn recv_with_timeout(&mut self, max: usize, timeout: Duration) -> Result<Vec<u8>> {
+        let mut data = Vec::new();
+        self.recv_into(&mut data, max, timeout)?;
+        Ok(data)
+    }
+
+    pub(crate) fn recv_chunk(&mut self, data: &mut Vec<u8>, expected: usize) -> Result<()> {
+        let start = data.len();
+        self.recv_into(data, expected, FRAME_TIMEOUT)?;
+        ensure!(data.len() - start == expected, "Truncated peer transfer");
+        Ok(())
+    }
+
+    fn recv_into(&mut self, data: &mut Vec<u8>, max: usize, timeout: Duration) -> Result<()> {
         let max = max.min(MAX_FRAME);
         let timeout = if self.awaiting_hello {
             HANDSHAKE_TIMEOUT
         } else {
-            FRAME_TIMEOUT
+            timeout
         };
-        let data = self.frame(timeout, max, |stream| {
+        self.frame(timeout, max, |stream| {
             let mut header = [0; 4];
             stream.read_exact(&mut header)?;
             let len = u32::from_be_bytes(header) as usize;
             ensure!(len <= max, "Sync frame is too large");
             // A peer sending only a length prefix must not be able to force
             // allocation of an entire snapshot.
-            let mut data = Vec::new();
-            while data.len() < len {
+            let mut remaining = len;
+            while remaining > 0 {
                 let offset = data.len();
-                let chunk = (len - offset).min(64 * 1024);
+                let chunk = remaining.min(64 * 1024);
+                remaining -= chunk;
                 data.try_reserve(chunk)?;
                 data.resize(offset + chunk, 0);
                 stream.read_exact(&mut data[offset..])?;
             }
-            Ok(data)
+            Ok(())
         })?;
         self.awaiting_hello = false;
-        Ok(data)
+        Ok(())
     }
 
     fn frame<T>(
@@ -333,6 +351,27 @@ mod tests {
         let (addr, host) = listen(&identity)?;
         let client = connect(addr, &identity.cert)?;
         Ok((client, host.join().unwrap()?))
+    }
+
+    #[test]
+    fn chunks_append_across_read_boundaries_and_reject_wrong_sizes() -> Result<()> {
+        let (mut client, mut host) = pair()?;
+        const FIRST: usize = 1024 * 1024;
+        const LAST: usize = 65537;
+        let sender = thread::spawn(move || {
+            client.send(&vec![1; FIRST])?;
+            client.send(&vec![2; LAST])?;
+            client.send(b"short")
+        });
+        let mut data = Vec::new();
+        host.recv_chunk(&mut data, FIRST)?;
+        host.recv_chunk(&mut data, LAST)?;
+        assert_eq!(data.len(), FIRST + LAST);
+        assert!(data[..FIRST].iter().all(|&n| n == 1));
+        assert!(data[FIRST..].iter().all(|&n| n == 2));
+        sender.join().unwrap()?;
+        assert!(host.recv_chunk(&mut data, 6).is_err());
+        Ok(())
     }
 
     #[test]

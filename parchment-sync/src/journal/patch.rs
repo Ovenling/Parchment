@@ -3,7 +3,7 @@
 use anyhow::{Context, Result, ensure};
 use parchment_core::{
     database::{Collection, Stamp, Tracking, Value},
-    model::{Block, Id, Library, Page, Template, Workspace},
+    model::{Block, Id, Library, Page, SharedMap, Template, Workspace},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::BTreeMap, mem};
@@ -26,28 +26,25 @@ type Items<T> = BTreeMap<Id, T>;
 type Delta<T> = BTreeMap<Id, Option<T>>;
 
 fn edits<T: Clone + PartialEq, E>(
-    old: &Items<T>,
-    new: &Items<T>,
+    old: &SharedMap<T>,
+    new: &SharedMap<T>,
     update: impl Fn(&T, &T) -> E,
 ) -> Items<Edit<T, E>> {
     let mut changes = BTreeMap::new();
-    for (&id, item) in new {
-        let edit = match old.get(&id) {
-            Some(before) if before == item => continue,
-            Some(before) => Edit::Update(Box::new(update(before, item))),
-            None => Edit::Add(Box::new(item.clone())),
+    old.differences(new, |id, before, after| {
+        let edit = match (before, after) {
+            (Some(before), Some(item)) => Edit::Update(Box::new(update(before, item))),
+            (None, Some(item)) => Edit::Add(Box::new(item.clone())),
+            (_, None) => Edit::Remove,
         };
         changes.insert(id, edit);
-    }
-    for &id in old.keys().filter(|key| !new.contains_key(*key)) {
-        changes.insert(id, Edit::Remove);
-    }
+    });
     changes
 }
 
 fn apply_edits<T: Clone, E>(
     changes: &Items<Edit<T, E>>,
-    items: &mut Items<T>,
+    items: &mut SharedMap<T>,
     update: impl Fn(&E, &mut T) -> Result<()>,
 ) -> Result<()> {
     for (&id, edit) in changes {
@@ -79,6 +76,24 @@ fn changed<T: Clone + PartialEq>(old: &Items<T>, new: &Items<T>) -> Delta<T> {
             .map(|&id| (id, None)),
     );
     values
+}
+
+fn row_changes<T: Clone + PartialEq>(old: &SharedMap<T>, new: &SharedMap<T>) -> Delta<T> {
+    let mut delta = Delta::new();
+    old.differences(new, |id, _, value| {
+        delta.insert(id, value.cloned());
+    });
+    delta
+}
+
+fn update_rows<T: Clone>(changes: &Delta<T>, items: &mut SharedMap<T>) {
+    for (&id, row) in changes {
+        if let Some(values) = row {
+            items.insert(id, values.clone());
+        } else {
+            items.remove(&id);
+        }
+    }
 }
 
 fn update<T: Clone>(changes: &Delta<T>, items: &mut Items<T>) {
@@ -240,22 +255,34 @@ impl PageEdit {
         if keep_icon {
             previous.icon = None;
         }
-        let blocks: Items<_> = before.blocks.iter().map(|b| (b.id, b)).collect();
         let ordered = after.blocks.iter().map(|b| b.id);
+        let order =
+            (!ordered.clone().eq(before.blocks.iter().map(|b| b.id))).then(|| ordered.collect());
+        let blocks = if order.is_none() {
+            before
+                .blocks
+                .iter()
+                .zip(&after.blocks)
+                .filter(|(a, b)| a != b)
+                .map(|(a, b)| BlockEdit::between(Some(a), b))
+                .collect()
+        } else {
+            let prior: Items<_> = before.blocks.iter().map(|b| (b.id, b)).collect();
+            after
+                .blocks
+                .iter()
+                .filter_map(|block| {
+                    let old = prior.get(&block.id).copied();
+                    (old != Some(block)).then(|| BlockEdit::between(old, block))
+                })
+                .collect()
+        };
         Self {
             header: (previous != header).then_some(header),
             keep_cover,
             keep_icon,
-            order: (!ordered.clone().eq(before.blocks.iter().map(|b| b.id)))
-                .then(|| ordered.collect()),
-            blocks: after
-                .blocks
-                .iter()
-                .filter_map(|block| {
-                    let before = blocks.get(&block.id).copied();
-                    (before != Some(block)).then(|| BlockEdit::between(before, block))
-                })
-                .collect(),
+            order,
+            blocks,
         }
     }
 
@@ -290,12 +317,19 @@ impl PageEdit {
                 );
             }
         } else {
+            // between emits edits in page order. Resume after the last match
+            // but still accept older or unordered lists of edits.
+            let mut cursor = 0;
             for edit in &self.blocks {
-                let prior = page
-                    .blocks
-                    .iter_mut()
-                    .find(|b| b.id == edit.value.id)
+                let matches = |block: &Block| block.id == edit.value.id;
+                let pos = page.blocks[cursor..]
+                    .iter()
+                    .position(matches)
+                    .map(|i| cursor + i)
+                    .or_else(|| page.blocks[..cursor].iter().position(matches))
                     .context("Missing edited LAN block")?;
+                cursor = pos + 1;
+                let prior = &mut page.blocks[pos];
                 *prior = edit.apply(Some(prior))?;
             }
         }
@@ -322,7 +356,7 @@ impl DatabaseEdit {
             icon: db.icon.clone(),
             properties: db.properties.clone(),
             views: db.views.clone(),
-            records: Items::new(),
+            records: Default::default(),
             tracking: Tracking {
                 next: db.tracking.next,
                 layout: db.tracking.layout.clone(),
@@ -335,26 +369,19 @@ impl DatabaseEdit {
         let header = Self::header(after);
         let mut rows = Delta::new();
         let mut cells = Items::new();
-        for (&id, values) in &after.records {
-            if let Some(old) = before.records.get(&id) {
-                if old != values {
-                    cells.insert(id, changed(old, values));
-                }
+        before.records.differences(&after.records, |id, old, new| {
+            if let (Some(old), Some(values)) = (old, new) {
+                cells.insert(id, changed(old, values));
             } else {
-                rows.insert(id, Some(values.clone()));
+                rows.insert(id, new.cloned());
             }
-        }
-        for &id in before.records.keys() {
-            if !after.records.contains_key(&id) {
-                rows.insert(id, None);
-            }
-        }
+        });
         Self {
             header: (Self::header(before) != header).then_some(header),
             rows,
             cells,
-            parents: changed(&before.tracking.parents, &after.tracking.parents),
-            stamps: changed(&before.tracking.stamps, &after.tracking.stamps),
+            parents: row_changes(&before.tracking.parents, &after.tracking.parents),
+            stamps: row_changes(&before.tracking.stamps, &after.tracking.stamps),
         }
     }
 
@@ -387,9 +414,31 @@ impl DatabaseEdit {
                 .context("Missing edited LAN record")?;
             update(changes, row);
         }
-        update(&self.rows, &mut db.records);
-        update(&self.stamps, &mut db.tracking.stamps);
-        update(&self.parents, &mut db.tracking.parents);
+        update_rows(&self.rows, &mut db.records);
+        update_rows(&self.stamps, &mut db.tracking.stamps);
+        update_rows(&self.parents, &mut db.tracking.parents);
         Ok(())
     }
+}
+
+#[test]
+fn edits_without_moves_handle_gaps_unordered_and_missing_blocks() -> Result<()> {
+    use parchment_core::model::BlockKind;
+    let mut page = Page::new("Test");
+    page.blocks = (0..128).map(|_| Block::of(BlockKind::Paragraph)).collect();
+    let mut after = page.clone();
+    for block in after.blocks.iter_mut().step_by(3) {
+        block.folded = true;
+    }
+    let mut patch = PageEdit::between(&page, &after);
+    assert!(patch.order.is_none());
+    let mut ordered = page.clone();
+    patch.apply(&mut ordered)?;
+    assert_eq!(ordered, after);
+    patch.blocks.reverse();
+    patch.apply(&mut page)?;
+    assert_eq!(page, after);
+    page.blocks.remove(0);
+    assert!(patch.apply(&mut page).is_err());
+    Ok(())
 }

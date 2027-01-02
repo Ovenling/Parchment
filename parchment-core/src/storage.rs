@@ -13,7 +13,8 @@ use serde::{Deserialize, Serialize};
 use crate::{
     database::Collection,
     model::{
-        Attachment, Block, BlockKind, BookmarkMetadata, Id, Page, PreviousBookmark, Workspace,
+        Attachment, Block, BlockKind, BookmarkMetadata, Id, Page, PreviousBookmark, SharedMap,
+        Workspace,
     },
     security::{self, Credentials},
 };
@@ -36,8 +37,10 @@ mod record_files;
 mod reminders;
 mod title_search;
 mod tracking;
+mod validated;
 mod widget_media;
 mod writer;
+pub use validated::{Revision, ValidatedWorkspace};
 pub use writer::{SaveReceipt, SnapshotData};
 
 const SCHEMA_VERSION: i32 = 8;
@@ -263,17 +266,24 @@ impl Store {
         last_page: Option<Id>,
         session: Option<&str>,
     ) -> Result<()> {
-        self.save_revision(previous, current, last_page, session, None)
+        self.save_revision(
+            previous,
+            Revision::Pending(current),
+            last_page,
+            session,
+            None,
+        )
     }
 
     fn save_revision(
         &mut self,
         previous: &Workspace,
-        current: &Workspace,
+        revision: Revision<'_>,
         last_page: Option<Id>,
         session: Option<&str>,
         peer_state: Option<(lan::Update<'_>, &[u8])>,
     ) -> Result<()> {
+        let current = revision.workspace();
         // Navigation alone only writes session state. The equality check
         // also catches any as-yet unreported edit in this same UI pass.
         // A sync capture can advance the journal without changing the
@@ -281,7 +291,7 @@ impl Store {
         // or page history. Keep the revision check and atomic journal write.
         let metadata_only = (session.is_some() && previous == current)
             || (peer_state.is_some() && std::ptr::eq(previous, current));
-        if !metadata_only {
+        if !metadata_only && matches!(revision, Revision::Pending(_)) {
             current.validate()?;
         }
         let tx = writer::begin(&mut self.connection, self.revision, last_page, session)?;
@@ -290,15 +300,12 @@ impl Store {
         }
 
         if !metadata_only {
-            let changes = PageChange::between(previous, current);
-            let deleted: Vec<_> = previous
-                .pages
-                .values()
-                .filter(|page| !current.pages.contains_key(&page.id))
-                .collect();
-            save_pages(&tx, &self.media, &changes)?;
-            history::capture_changes(&tx, &changes, chrono::Utc::now().timestamp_millis())?;
-            save_blocks(&tx, &self.media, &changes, &deleted)?;
+            let PageChanges { changes, deleted } = PageChanges::between(previous, current);
+            if !changes.is_empty() || !deleted.is_empty() {
+                save_pages(&tx, &self.media, &changes)?;
+                history::capture_changes(&tx, &changes, chrono::Utc::now().timestamp_millis())?;
+                save_blocks(&tx, &self.media, &changes, &deleted)?;
+            }
             save_collections(&tx, &self.media, previous, current)?;
             library::save(&tx, &self.media, &previous.library, &current.library)?;
             for page in deleted {
@@ -548,13 +555,24 @@ struct PageChange<'a> {
     edited: bool,
 }
 
-impl<'a> PageChange<'a> {
-    fn between(previous: &'a Workspace, current: &'a Workspace) -> Vec<Self> {
-        current
+#[derive(Default)]
+struct PageChanges<'a> {
+    changes: Vec<PageChange<'a>>,
+    deleted: Vec<&'a Page>,
+}
+
+impl<'a> PageChanges<'a> {
+    fn between(previous: &'a Workspace, current: &'a Workspace) -> Self {
+        let mut plan = Self::default();
+        previous
             .pages
-            .values()
-            .filter_map(|page| {
-                let old = previous.pages.get(&page.id);
+            .visit_unshared(&current.pages, |_, old, new| {
+                let Some(page) = new else {
+                    if let Some(removed) = old {
+                        plan.deleted.push(removed);
+                    }
+                    return;
+                };
                 let header = old.is_none_or(|p| {
                     p.title != page.title
                         || p.icon != page.icon
@@ -569,15 +587,17 @@ impl<'a> PageChange<'a> {
                     });
                 let blocks = old.is_none_or(|p| p.blocks != page.blocks);
                 let flags = old.is_some_and(|p| p.locked != page.locked || p.parent != page.parent);
-                (metadata || blocks || flags).then_some(Self {
-                    page,
-                    old,
-                    metadata,
-                    blocks,
-                    edited: header || blocks,
-                })
-            })
-            .collect()
+                if metadata || blocks || flags {
+                    plan.changes.push(PageChange {
+                        page,
+                        old,
+                        metadata,
+                        blocks,
+                        edited: header || blocks,
+                    });
+                }
+            });
+        plan
     }
 }
 
@@ -798,16 +818,28 @@ fn save_collections(
         }
         connection.execute("DELETE FROM collections WHERE id=?1", [id.to_string()])?;
     }
+    // A page can move between collections. Remove its old row and retain
+    // any attached files before inserting it under the new collection.
+    let mut writes = BTreeMap::new();
     for (id, old) in &previous.collections {
         let Some(new) = current.collections.get(id) else {
             continue;
         };
-        for page in old
-            .records
-            .keys()
-            .filter(|page| !new.records.contains_key(page))
-        {
-            record_files::retain(media, *page, &old.records[page])?;
+        let mut removed = Vec::new();
+        let mut changed = Vec::new();
+        old.records
+            .differences(&new.records, |page, before, after| {
+                if let Some(values) = after {
+                    changed.push((page, before, values));
+                } else if let Some(values) = before {
+                    removed.push((page, values));
+                }
+            });
+        if !changed.is_empty() {
+            writes.insert(*id, changed);
+        }
+        for (page, values) in removed {
+            record_files::retain(media, page, values)?;
             connection
                 .prepare_cached("DELETE FROM records WHERE page=?1")?
                 .execute([page.to_string()])?;
@@ -856,10 +888,13 @@ fn save_collections(
                     ])?;
             }
         }
-        for (page, values) in &collection.records {
-            let old = previous.and_then(|db| db.records.get(page));
-            if old != Some(values) {
-                record_files::save(connection, media, *page, &key, old, values)?;
+        if previous.is_none() {
+            for (&page, values) in &collection.records {
+                record_files::save(connection, media, page, &key, None, values)?;
+            }
+        } else if let Some(changed) = writes.remove(id) {
+            for (page, old, values) in changed {
+                record_files::save(connection, media, page, &key, old, values)?;
             }
         }
     }
@@ -872,8 +907,8 @@ enum Scope<'a> {
     Reminders,
 }
 
-fn page_headers(connection: &Connection, scope: Scope<'_>) -> Result<BTreeMap<Id, Page>> {
-    let mut pages = BTreeMap::new();
+fn page_headers(connection: &Connection, scope: Scope<'_>) -> Result<SharedMap<Page>> {
+    let mut pages = SharedMap::default();
     let mut statement = connection.prepare(match scope {
         Scope::Workspace(_) => {
             "SELECT id, title, trashed, wide, icon, position, mind_map FROM pages"
@@ -992,8 +1027,8 @@ fn read_workspace(connection: &Connection, source: Option<&media::Source>) -> Re
 
 // Scan each table once. The properties and views tables have no index on
 // collection, so querying them independently for each database is quadratic.
-fn read_collections(connection: &Connection, scope: Scope<'_>) -> Result<BTreeMap<Id, Collection>> {
-    let mut collections = BTreeMap::new();
+fn read_collections(connection: &Connection, scope: Scope<'_>) -> Result<SharedMap<Collection>> {
+    let mut collections = SharedMap::default();
     let mut statement = connection.prepare(match scope {
         Scope::Workspace(_) => "SELECT id, name, icon, parent, position FROM collections",
         Scope::Reminders => "SELECT id, name, NULL, NULL, 0 FROM collections",
@@ -1063,7 +1098,7 @@ fn read_collections(connection: &Connection, scope: Scope<'_>) -> Result<BTreeMa
 }
 
 fn collection_for<'a>(
-    collections: &'a mut BTreeMap<Id, Collection>,
+    collections: &'a mut SharedMap<Collection>,
     row: &rusqlite::Row<'_>,
 ) -> Result<&'a mut Collection> {
     let id = Id::parse_str(row.get_ref(0)?.as_str()?)?;
@@ -1110,6 +1145,33 @@ mod tests {
     }
 
     #[test]
+    fn page_plan_handles_mixed_changes_and_detached_equal_pages() {
+        let mut before = Workspace::default();
+        let removed = before.add_page("Removed", None);
+        let edited = before.add_page("Edited", None);
+        let equal = before.add_page("Unchanged", None);
+        let mut after = before.clone();
+        after.pages.remove(&removed);
+        after.pages.get_mut(&edited).unwrap().title = "Updated".into();
+        after.pages.insert(equal, before.pages[&equal].clone());
+        let added = after.add_page("Added", None);
+
+        let plan = PageChanges::between(&before, &after);
+        assert_eq!(plan.deleted, [&before.pages[&removed]]);
+        assert_eq!(plan.changes.len(), 2);
+        assert!(
+            plan.changes
+                .iter()
+                .any(|c| c.page.id == added && c.old.is_none())
+        );
+        assert!(
+            plan.changes
+                .iter()
+                .any(|c| c.page.id == edited && c.old == Some(&before.pages[&edited]))
+        );
+    }
+
+    #[test]
     fn page_changes_distinguish_content_metadata_and_navigation() {
         let mut before = Workspace::default();
         for _ in 0..512 {
@@ -1117,20 +1179,20 @@ mod tests {
         }
         let id = before.add_page("Selected", None);
         let mut after = before.clone();
-        assert!(PageChange::between(&before, &after).is_empty());
+        assert!(PageChanges::between(&before, &after).changes.is_empty());
         after.pages.get_mut(&id).unwrap().locked = true;
-        let changes = PageChange::between(&before, &after);
+        let changes = PageChanges::between(&before, &after).changes;
         assert_eq!(changes.len(), 1);
         assert!(!changes[0].edited && !changes[0].metadata && !changes[0].blocks);
         after.pages.get_mut(&id).unwrap().wide = true;
-        let changes = PageChange::between(&before, &after);
+        let changes = PageChanges::between(&before, &after).changes;
         assert!(changes[0].metadata && !changes[0].edited);
         after.pages.get_mut(&id).unwrap().title = "Renamed".into();
-        let changes = PageChange::between(&before, &after);
+        let changes = PageChanges::between(&before, &after).changes;
         assert!(changes[0].edited && !changes[0].blocks);
         let mut after = before.clone();
         after.pages.get_mut(&id).unwrap().blocks[0].text = RichText::from_plain("One change");
-        let changes = PageChange::between(&before, &after);
+        let changes = PageChanges::between(&before, &after).changes;
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0].page.id, id);
         assert!(changes[0].edited && changes[0].blocks && !changes[0].metadata);

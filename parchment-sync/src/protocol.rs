@@ -308,13 +308,8 @@ fn recv_changes(ch: &mut Channel) -> Result<Vec<u8>> {
     ensure!(total <= vault::HISTORY_LIMIT, "Oversized peer transfer");
     let mut bytes = Vec::new();
     while bytes.len() < total {
-        let page = ch.recv((total - bytes.len()).min(PAGE_SIZE))?;
-        ensure!(
-            page.len() == (total - bytes.len()).min(PAGE_SIZE),
-            "Truncated peer transfer"
-        );
-        bytes.try_reserve(page.len())?;
-        bytes.extend(page);
+        let expected = (total - bytes.len()).min(PAGE_SIZE);
+        ch.recv_chunk(&mut bytes, expected)?;
     }
     Ok(bytes)
 }
@@ -378,7 +373,7 @@ fn serve(
         peer,
         addr,
         roster,
-        data,
+        data: data.into(),
     };
     response = dispatch(Request::Commit(Box::new(parcel)))
         .unwrap_or_else(|_| Response::simple(Reply::Refused));
@@ -458,7 +453,7 @@ impl Round {
                     peer,
                     addr,
                     roster,
-                    data: Vec::new(),
+                    data: Vec::new().into(),
                 }));
             }
             _ => bail!("Invalid peer reply"),
@@ -481,7 +476,7 @@ impl Round {
             peer,
             addr,
             roster,
-            data,
+            data: data.into(),
         }))
     }
     pub fn exchange(self, stop: &Stop) -> Result<Report> {
@@ -501,9 +496,12 @@ impl Round {
                 continue;
             }
             match self.visit(stop, peer, &authorize) {
-                Ok(Some(parcel)) => {
+                Ok(Some(mut parcel)) => {
                     // Make incoming changes available to subsequent devices
                     // in this pass. Commit again against live state on return.
+                    // visit has already merged the peer roster. Retain only
+                    // the checked entries for both forwarding and live replay.
+                    parcel.data.verify(&parcel.roster, &self.route.verifier)?;
                     self.receive(&parcel)?;
                     report.parcels.push(parcel);
                 }

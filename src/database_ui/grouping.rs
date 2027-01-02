@@ -265,7 +265,7 @@ impl Groups {
     pub fn create(
         &self,
         db: &mut Collection,
-        pages: &mut BTreeMap<Id, Page>,
+        pages: &mut SharedMap<Page>,
         view: &View,
         choice: Option<Id>,
     ) -> Id {
@@ -284,7 +284,7 @@ impl Groups {
 fn sections_keep_sort_order_exclude_folded_records_and_add_to_the_chosen_option() {
     let ctx = egui::Context::default();
     let mut db = Collection::new("Work");
-    let mut pages = BTreeMap::new();
+    let mut pages = SharedMap::default();
     let status = db.properties[0].id;
     let mut view = db.views[0].clone();
     view.section_by = Some(status);
@@ -320,7 +320,7 @@ fn sections_keep_sort_order_exclude_folded_records_and_add_to_the_chosen_option(
 #[test]
 fn hierarchy_preserves_sorted_siblings_and_promotes_matches_without_parents() {
     let mut db = Collection::new("Checklist");
-    let mut pages = BTreeMap::new();
+    let mut pages = SharedMap::default();
     let [parent, a, b, c, other] =
         ["P", "a", "b", "c", "Q"].map(|name| db.add_record(&mut pages, name));
     assert!(db.set_parent_record(a, Some(parent)));

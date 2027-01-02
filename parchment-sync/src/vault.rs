@@ -51,14 +51,14 @@ impl Entry {
         })
     }
 
-    fn verify(&self, route: &Route, dot: Dot) -> Result<()> {
-        let member = route.roster.member(dot.0)?;
+    fn verify(&self, roster: &Roster, verifier: &[u8; 32], dot: Dot) -> Result<()> {
+        let member = roster.member(dot.0)?;
         membership::verify(
             &member.author,
-            &Self::signing_data(route.id(), dot, &self.packet),
+            &Self::signing_data(roster.group, dot, &self.packet),
             &self.signature,
         )?;
-        self.packet.verify(route.id(), &route.verifier)
+        self.packet.verify(roster.group, verifier)
     }
     fn data(&self, key: &sealed::Cipher) -> Result<Vec<u8>> {
         let compressed = Zeroizing::new(key.open(self.packet.clone())?);
@@ -217,8 +217,9 @@ impl Vault {
         &mut self,
         profile: &Profile,
         previous: Option<&Workspace>,
-        doc: &Workspace,
+        checked: &parchment_core::storage::ValidatedWorkspace,
     ) -> Result<bool> {
+        let doc = checked.snapshot().as_ref();
         let cold;
         let base = if let Some(previous) = previous {
             if std::ptr::eq(previous, doc) {
@@ -236,7 +237,7 @@ impl Vault {
         if !self.applied.is_empty() && base == doc {
             return Ok(false);
         }
-        let (dot, data) = Journal::next_entry(profile.id(), &self.applied, base, doc)?;
+        let (dot, data) = Journal::next_entry(profile.id(), &self.applied, base, checked)?;
         self.insert(dot, Arc::new(Entry::create(profile, dot, &data)?))?;
         self.applied.insert(dot.0, dot.1);
         // No whole-workspace digest for a one-item edit. A cold process
@@ -274,7 +275,7 @@ impl Vault {
             }
         }
         ensure!(frontier == self.tip, "Incomplete LAN change history");
-        next.validate()?;
+        // The caller validates the immutable result before staging the write.
         self.applied = frontier;
         self.fingerprint = None;
         Ok(Some(next))
@@ -375,7 +376,11 @@ impl Vault {
         }
         Ok(())
     }
-    pub fn batch(mut bytes: &[u8], route: &Route) -> Result<Self> {
+    pub fn batch(bytes: &[u8], route: &Route) -> Result<Self> {
+        Self::parse(bytes, &route.roster, &route.verifier)
+    }
+
+    fn parse(mut bytes: &[u8], roster: &Roster, verifier: &[u8; 32]) -> Result<Self> {
         let mut vault = Self::default();
         while !bytes.is_empty() {
             let dot = (
@@ -396,7 +401,7 @@ impl Vault {
                 },
                 signature,
             };
-            entry.verify(route, dot)?;
+            entry.verify(roster, verifier, dot)?;
             vault.insert(dot, Arc::new(entry))?;
             bytes = rest;
         }
@@ -408,4 +413,103 @@ fn take<const N: usize>(src: &mut &[u8]) -> Result<[u8; N]> {
     let mut field = [0; N];
     src.read_exact(&mut field)?;
     Ok(field)
+}
+
+// A report may be applied after the editor has saved or changed membership.
+// Cache immutable entries only, never the decision to accept a peer or merge.
+pub(super) struct Batch(BatchData);
+
+enum BatchData {
+    Wire(Vec<u8>),
+    Checked(Box<Checked>),
+}
+
+struct Checked {
+    changes: Vault,
+    group: Id,
+    verifier: [u8; 32],
+    authors: BTreeMap<Id, [u8; 32]>,
+}
+
+impl From<Vec<u8>> for Batch {
+    fn from(bytes: Vec<u8>) -> Self {
+        Self(BatchData::Wire(bytes))
+    }
+}
+
+impl Batch {
+    pub fn verify(&mut self, roster: &Roster, verifier: &[u8; 32]) -> Result<()> {
+        if let BatchData::Wire(bytes) = &self.0
+            && !bytes.is_empty()
+        {
+            let changes = Vault::parse(bytes, roster, verifier)?;
+            let mut authors = BTreeMap::new();
+            for &id in changes.tip.keys() {
+                authors.insert(id, roster.member(id)?.author);
+            }
+            self.0 = BatchData::Checked(Box::new(Checked {
+                changes,
+                group: roster.group,
+                verifier: *verifier,
+                authors,
+            }));
+        }
+        Ok(())
+    }
+
+    pub fn extend(&self, vault: &mut Vault, route: &Route) -> Result<bool> {
+        match &self.0 {
+            BatchData::Wire(bytes) if bytes.is_empty() => Ok(false),
+            BatchData::Wire(bytes) => vault.extend(&Vault::batch(bytes, route)?),
+            BatchData::Checked(batch) => {
+                ensure!(
+                    route.id() == batch.group && route.verifier == batch.verifier,
+                    "Workspace identity changed during sync"
+                );
+                for (&id, author) in &batch.authors {
+                    ensure!(
+                        route.roster.member(id)?.author == *author,
+                        "Change author changed during sync"
+                    );
+                }
+                vault.extend(&batch.changes)
+            }
+        }
+    }
+
+    #[cfg(test)]
+    pub fn is_empty(&self) -> bool {
+        matches!(&self.0, BatchData::Wire(bytes) if bytes.is_empty())
+    }
+}
+
+#[test]
+fn checked_batches_share_entries_and_require_the_same_verification_context() -> Result<()> {
+    let profile = Profile::new("127.0.0.1:0".parse()?, "Desktop".into())?;
+    let route = &profile.route;
+    let mut doc = Workspace::default();
+    doc.add_page("Shared", None);
+    let mut source = Vault::default();
+    source.capture(&profile, &doc)?;
+    let mut batch = Batch::from(source.since(&Vector::new())?);
+    batch.verify(&route.roster, &route.verifier)?;
+    let mut forwarding = Vault::default();
+    let mut live = Vault::default();
+    assert!(batch.extend(&mut forwarding, route)?);
+    assert!(batch.extend(&mut live, route)?);
+    assert!(!batch.extend(&mut live, route)?);
+    let (dot, entry) = forwarding.entries.first_key_value().unwrap();
+    assert!(Arc::ptr_eq(entry, &live.entries[dot]));
+    let mut changed = route.clone();
+    changed.verifier[0] ^= 1;
+    assert!(batch.extend(&mut live, &changed).is_err());
+    let mut changed = route.clone();
+    changed.roster.group = new_id();
+    assert!(batch.extend(&mut live, &changed).is_err());
+    let BatchData::Checked(checked) = &mut batch.0 else {
+        panic!()
+    };
+    checked.authors.get_mut(&dot.0).unwrap()[0] ^= 1;
+    assert!(batch.extend(&mut live, route).is_err());
+    Ok(())
 }

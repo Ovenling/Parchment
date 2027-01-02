@@ -376,7 +376,7 @@ fn corrupt_unknown_or_revoked_updates_never_enter_a_closed_workspace() -> Result
         peer: d.tablet.id(),
         addr: d.tablet.addr,
         roster: d.tablet.route.roster.clone(),
-        data,
+        data: data.into(),
     };
     assert!(desktop.serve(Request::Commit(Box::new(damaged))).is_err());
     let mut bad = tablet.load()?.0;

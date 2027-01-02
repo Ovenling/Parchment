@@ -509,8 +509,8 @@ fn forget_links(cells: &mut BTreeMap<Id, Value>, removed: &BTreeSet<Id>) {
 }
 
 fn remove_references(
-    notes: &mut BTreeMap<Id, Page>,
-    collections: &mut BTreeMap<Id, Collection>,
+    notes: &mut SharedMap<Page>,
+    collections: &mut SharedMap<Collection>,
     pages: &BTreeSet<Id>,
     databases: &BTreeSet<Id>,
     views: &BTreeSet<Id>,

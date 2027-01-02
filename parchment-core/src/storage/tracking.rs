@@ -88,8 +88,8 @@ fn update<T: PartialEq, const N: usize>(
     db: &Connection,
     collection: &str,
     parent: bool,
-    old: Option<&BTreeMap<Id, T>>,
-    next: &BTreeMap<Id, T>,
+    old: Option<&SharedMap<T>>,
+    next: &SharedMap<T>,
     encode: impl Fn(&T) -> [u8; N],
 ) -> Result<()> {
     let mut before = old.into_iter().flatten().peekable();
@@ -123,7 +123,7 @@ fn update<T: PartialEq, const N: usize>(
     Ok(())
 }
 
-pub(super) fn read(db: &Connection, collections: &mut BTreeMap<Id, Collection>) -> Result<()> {
+pub(super) fn read(db: &Connection, collections: &mut SharedMap<Collection>) -> Result<()> {
     let mut headers = db.prepare("SELECT collection, data FROM record_tracking")?;
     let mut rows = headers.query([])?;
     while let Some(row) = rows.next()? {

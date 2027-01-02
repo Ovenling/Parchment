@@ -445,6 +445,9 @@ impl Notebook {
 
     fn mark_dirty(&mut self) {
         self.search_cache = Default::default();
+        if let Some(search) = &mut self.search {
+            search.invalidate();
+        }
         self.dirty_note = None;
         for tab in &mut self.tabs.items {
             tab.databases.invalidate_queries();

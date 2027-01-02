@@ -151,7 +151,10 @@ fn narrowing_a_location_across_a_space_and_then_typing_more_words() -> Result<()
         .as_ref()
         .unwrap();
     assert_eq!(menu.items.len(), 1);
-    assert_eq!(menu.items[0].label, "Café recipes");
+    assert_eq!(
+        menu.items.get(&app.workspace, 0).unwrap().label,
+        "Café recipes"
+    );
     press(&ctx, &mut app, Key::Tab);
     type_text(&ctx, &mut app, "tea");
     assert_eq!(
@@ -263,7 +266,7 @@ fn touch_filter_prefix_opens_suggestions_without_swallowing_the_next_word() -> R
         .insert_filter(&ctx, &app.workspace, &mut search.query, "type:");
     let menu = search.completion.menu.as_ref().unwrap();
     assert_eq!(menu.op.name, "type");
-    assert_eq!(menu.items[0].value, "page");
+    assert_eq!(menu.items.get(&app.workspace, 0).unwrap().value, "page");
     frame(&ctx, &mut app, vec![]);
     press(&ctx, &mut app, Key::Enter);
     assert_eq!(app.search.as_ref().unwrap().query, "type:page tea");

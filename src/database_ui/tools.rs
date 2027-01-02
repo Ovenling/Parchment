@@ -1,10 +1,8 @@
-use std::collections::BTreeMap;
-
 use eframe::egui::{self, Button, Label, RichText, Ui};
 
 use crate::{
     database::{Collection, computed::ComputedValues},
-    model::{Id, Page},
+    model::{Id, Page, SharedMap},
     theme::{self, Icon},
 };
 
@@ -83,7 +81,7 @@ pub(super) fn search_query(ui: &mut Ui, id: egui::Id) -> Option<String> {
 pub(super) fn search(
     needle: &str,
     db: &Collection,
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
     rows: &mut Vec<Id>,
     computed: &ComputedValues,
 ) {

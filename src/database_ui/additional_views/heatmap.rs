@@ -212,7 +212,7 @@ pub(in crate::database_ui) fn heatmap(
     ui: &mut Ui,
     view: &View,
     db: &mut Collection,
-    pages: &mut BTreeMap<Id, Page>,
+    pages: &mut SharedMap<Page>,
     rows: ViewRows<'_>,
     height: f32,
     record: &mut RecordSelection,
@@ -313,7 +313,7 @@ pub(in crate::database_ui) fn heatmap(
 fn heatmap_counts_visible_repeated_ranges_once_each_day_and_lists_unscheduled() {
     let mut db = Collection::new("Events");
     let day = db.add_property("Event", PropertyKind::Date);
-    let mut pages = BTreeMap::new();
+    let mut pages = SharedMap::default();
     let [a, b, c, hidden] = ["A", "B", "C", "D"].map(|name| db.add_record(&mut pages, name));
     let leap = NaiveDate::from_ymd_opt(2024, 2, 29).unwrap();
     let mut range = Schedule::new(leap.pred_opt().unwrap());

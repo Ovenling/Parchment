@@ -346,7 +346,7 @@ fn port(rect: Rect) -> egui::Pos2 {
 fn linking_records_refuses_cycles_and_unlinks_the_last_edge() {
     let mut db = Collection::new("Plan");
     let field = db.add_relation("Depends on", db.id);
-    let mut pages = BTreeMap::new();
+    let mut pages = SharedMap::default();
     let [a, b, c] = ["A", "B", "C"].map(|s| db.add_record(&mut pages, s));
     toggle(&mut db, field, b, a);
     toggle(&mut db, field, c, b);

@@ -15,12 +15,14 @@ mod library;
 mod links;
 mod mind_map;
 mod navigation;
+mod shared;
 pub use crate::storage::Media;
 pub(crate) use duplicate::remap_locations;
 pub use duplicate::{Bundle, MergePreview, remap_blocks};
 pub use library::{DailyNotes, Deletion, Library, Pattern, SavedSearch, Template};
 pub use mind_map::{MapNode, MindMap};
 pub use navigation::DropPosition;
+pub use shared::SharedMap;
 
 pub type Id = Uuid;
 
@@ -30,8 +32,8 @@ pub fn new_id() -> Id {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Workspace {
-    pub pages: BTreeMap<Id, Page>,
-    pub collections: BTreeMap<Id, Collection>,
+    pub pages: SharedMap<Page>,
+    pub collections: SharedMap<Collection>,
     #[serde(default)]
     pub library: Library,
 }
@@ -158,7 +160,10 @@ impl Workspace {
 
     pub fn validate(&self) -> Result<()> {
         self.validate_library()?;
-        let mut blocks = BTreeSet::new();
+        // Validation needs membership only. Reserve a slot per page and
+        // reuse the panel stack across the entire traversal.
+        let mut blocks = std::collections::HashSet::with_capacity(self.pages.len());
+        let mut bodies = Vec::new();
         let mut placed = BTreeSet::new();
         let mut panels = BTreeSet::new();
         for (id, page) in &self.pages {
@@ -168,7 +173,7 @@ impl Workspace {
             }
             // Panel IDs identify local editors only. Child placements still
             // belong to the outer page and all block IDs are workspace-wide.
-            let mut bodies = vec![page];
+            bodies.push(page);
             while let Some(body) = bodies.pop() {
                 if let Some(map) = &body.mind_map {
                     ensure!(body.id == *id, "A layout panel cannot be a mind map");

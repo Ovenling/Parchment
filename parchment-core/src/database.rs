@@ -6,7 +6,7 @@ use std::{
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 
-use crate::model::{Id, Page, Workspace, new_id};
+use crate::model::{Id, Page, SharedMap, Workspace, new_id};
 
 mod board;
 mod columns;
@@ -39,7 +39,7 @@ pub struct Collection {
     pub position: i64,
     pub properties: Vec<Property>,
     pub views: Vec<View>,
-    pub records: BTreeMap<Id, BTreeMap<Id, Value>>,
+    pub records: SharedMap<BTreeMap<Id, Value>>,
     #[serde(default)]
     pub tracking: Tracking,
 }
@@ -241,7 +241,7 @@ impl Value {
         }
     }
 
-    pub fn display_with_pages(&self, options: &[Choice], pages: &BTreeMap<Id, Page>) -> String {
+    pub fn display_with_pages(&self, options: &[Choice], pages: &SharedMap<Page>) -> String {
         let Self::Relation(ids) = self else {
             return self.display(options);
         };
@@ -507,7 +507,7 @@ impl Collection {
             position: 0,
             properties: Vec::new(),
             views: Vec::new(),
-            records: BTreeMap::new(),
+            records: Default::default(),
             tracking: Tracking::default(),
         };
         collection.add_property("Status", PropertyKind::Select);
@@ -520,7 +520,7 @@ impl Collection {
         collection
     }
 
-    pub fn add_record(&mut self, pages: &mut BTreeMap<Id, Page>, title: impl Into<String>) -> Id {
+    pub fn add_record(&mut self, pages: &mut SharedMap<Page>, title: impl Into<String>) -> Id {
         let page = Page::new(title);
         let id = page.id;
         pages.insert(id, page);
@@ -529,7 +529,7 @@ impl Collection {
         id
     }
 
-    pub fn add_record_in_view(&mut self, pages: &mut BTreeMap<Id, Page>, view: &View) -> Id {
+    pub fn add_record_in_view(&mut self, pages: &mut SharedMap<Page>, view: &View) -> Id {
         let page = self.add_record(pages, "");
         let defaults = self.record_defaults(view);
         self.records.get_mut(&page).unwrap().extend(defaults);
@@ -698,12 +698,7 @@ impl Collection {
         result.filter(|number| number.is_finite())
     }
 
-    pub fn rows(
-        &self,
-        pages: &BTreeMap<Id, Page>,
-        view: &View,
-        computed: &ComputedValues,
-    ) -> Vec<Id> {
+    pub fn rows(&self, pages: &SharedMap<Page>, view: &View, computed: &ComputedValues) -> Vec<Id> {
         let matches = self.row_filter(pages, view, computed);
         let mut rows: Vec<_> = self
             .records
@@ -738,6 +733,61 @@ impl Collection {
             }
             return rows;
         }
+        if let [
+            Sort {
+                field: Field::Property(id),
+                descending,
+            },
+        ] = view.sorts.as_slice()
+            && let Some(property) = self.property(*id)
+            && matches!(
+                property.kind,
+                PropertyKind::Text | PropertyKind::AiSummary | PropertyKind::MultiSelect
+            )
+        {
+            // Normalize each value once. Missing values always follow set
+            // values; only the property key changes direction.
+            #[derive(PartialEq, Eq, PartialOrd, Ord)]
+            enum Key {
+                Text(String),
+                Tags(Vec<usize>),
+            }
+            let ranks: BTreeMap<_, _> = property
+                .options
+                .iter()
+                .enumerate()
+                .map(|(i, option)| (option.id, i))
+                .collect();
+            let key = |row: &Id| match computed.value(&self.records[row], *row, *id) {
+                Some(Value::Text(text)) => Some(Key::Text(text.to_lowercase())),
+                Some(Value::MultiSelect(tags)) if !tags.is_empty() => {
+                    let mut indices: Vec<_> = tags
+                        .iter()
+                        .filter_map(|tag| ranks.get(tag).copied())
+                        .collect();
+                    indices.sort_unstable();
+                    Some(Key::Tags(indices))
+                }
+                _ => None,
+            };
+            if *descending {
+                rows[placed..].sort_by_cached_key(|row| {
+                    let value = key(row);
+                    (
+                        value.is_none(),
+                        std::cmp::Reverse(value),
+                        pages[row].position,
+                        *row,
+                    )
+                });
+            } else {
+                rows[placed..].sort_by_cached_key(|row| {
+                    let value = key(row);
+                    (value.is_none(), value, pages[row].position, *row)
+                });
+            }
+            return rows;
+        }
         if view.sorts.is_empty() {
             rows[placed..].sort_by_cached_key(|id| (pages[id].position, *id));
             return rows;
@@ -748,7 +798,7 @@ impl Collection {
 
     fn row_filter<'a>(
         &'a self,
-        pages: &'a BTreeMap<Id, Page>,
+        pages: &'a SharedMap<Page>,
         view: &'a View,
         computed: &'a ComputedValues,
     ) -> impl Fn(Id, &BTreeMap<Id, Value>) -> Option<Id> + 'a {
@@ -779,7 +829,7 @@ impl Collection {
     /// as a cold query, including empty cells and position/ID tie-breaks.
     pub fn refresh_rows(
         &self,
-        pages: &BTreeMap<Id, Page>,
+        pages: &SharedMap<Page>,
         view: &View,
         computed: &ComputedValues,
         rows: &mut Vec<Id>,
@@ -799,7 +849,7 @@ impl Collection {
 
     fn row_order(
         &self,
-        pages: &BTreeMap<Id, Page>,
+        pages: &SharedMap<Page>,
         view: &View,
         computed: &ComputedValues,
         a: &Id,
@@ -873,10 +923,39 @@ pub fn valid_property_value(property: &Property, value: &Value) -> bool {
     }
 }
 
-pub fn validate_collections(workspace: &Workspace) -> anyhow::Result<()> {
+pub(crate) fn validate_cells(
+    workspace: &Workspace,
+    db: &Collection,
+    page: &Id,
+    cells: &BTreeMap<Id, Value>,
+) -> anyhow::Result<()> {
     use anyhow::{Context as _, ensure};
+    for (property, value) in cells {
+        let property = db.property(*property).context("Missing record property")?;
+        ensure!(
+            valid_property_value(property, value),
+            "Invalid property value"
+        );
+        if let Value::Relation(ids) = value {
+            let target = property
+                .relation_target
+                .and_then(|id| workspace.collections.get(&id))
+                .context("Invalid relation target collection")?;
+            ensure!(
+                ids.iter()
+                    .all(|id| id != page && target.records.contains_key(id)),
+                "Invalid related record"
+            );
+        }
+    }
+    Ok(())
+}
+
+pub fn validate_collections(workspace: &Workspace) -> anyhow::Result<()> {
+    use anyhow::ensure;
     let mut definitions = BTreeSet::new();
-    let mut members = BTreeSet::new();
+    // A record map already guarantees unique row IDs within one database.
+    let mut members = std::collections::HashSet::new();
     for (id, db) in &workspace.collections {
         db.validate_metadata()?;
         ensure!(
@@ -925,27 +1004,11 @@ pub fn validate_collections(workspace: &Workspace) -> anyhow::Result<()> {
         }
         for (page, cells) in &db.records {
             ensure!(
-                members.insert(*page) && workspace.pages.contains_key(page),
+                (workspace.collections.len() == 1 || members.insert(*page))
+                    && workspace.pages.contains_key(page),
                 "Duplicate or missing record page"
             );
-            for (property, value) in cells {
-                let property = db.property(*property).context("Missing record property")?;
-                ensure!(
-                    valid_property_value(property, value),
-                    "Invalid property value"
-                );
-                if let Value::Relation(ids) = value {
-                    let target = property
-                        .relation_target
-                        .and_then(|id| workspace.collections.get(&id))
-                        .context("Invalid relation target collection")?;
-                    ensure!(
-                        ids.iter()
-                            .all(|id| id != page && target.records.contains_key(id)),
-                        "Invalid related record"
-                    );
-                }
-            }
+            validate_cells(workspace, db, page, cells)?;
         }
         for view in &db.views {
             ensure!(definitions.insert(view.id), "Duplicate view ID");
@@ -1060,6 +1123,47 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cached_property_order_matches_incremental_comparisons() {
+        let mut db = Collection::new("Test");
+        let mut pages = SharedMap::default();
+        let text = db.add_property("Text", PropertyKind::Text);
+        let tags = db.add_property("Tags", PropertyKind::MultiSelect);
+        let options = [Choice::new("Z"), Choice::new("A")];
+        let [a, b] = options.each_ref().map(|o| o.id);
+        db.properties.last_mut().unwrap().options = options.into();
+        for (i, (label, selected)) in [
+            ("É", vec![b, a]),
+            ("é", vec![a, b]),
+            ("", vec![]),
+            ("hello", vec![b]),
+            ("Hello", vec![a]),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let row = db.add_record(&mut pages, "");
+            pages.get_mut(&row).unwrap().position = (i % 2) as i64;
+            let cells = db.records.get_mut(&row).unwrap();
+            cells.insert(text, Value::Text(label.into()));
+            cells.insert(tags, Value::MultiSelect(selected));
+        }
+        db.add_record(&mut pages, "missing");
+        let mut view = db.views[0].clone();
+        let computed = ComputedValues::default();
+        for id in [text, tags] {
+            for descending in [true, false] {
+                view.sorts = vec![Sort {
+                    field: Field::Property(id),
+                    descending,
+                }];
+                let mut expected: Vec<_> = db.records.keys().copied().collect();
+                expected.sort_by(|a, b| db.row_order(&pages, &view, &computed, a, b));
+                assert_eq!(db.rows(&pages, &view, &computed), expected);
+            }
+        }
+    }
+
+    #[test]
     fn page_icons_are_visible_by_default_and_saved_separately_per_view() {
         let mut db = Collection::new("Projects");
         db.views[0].hide_page_icons = true;
@@ -1073,7 +1177,7 @@ mod tests {
 
     #[test]
     fn moving_a_card_updates_an_independent_filtered_view_and_preserves_its_page() {
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let mut db = Collection::new("Projects");
         let page = db.add_record(&mut pages, "Notebook");
         let property = db.properties[0].id;
@@ -1115,7 +1219,7 @@ mod tests {
 
     #[test]
     fn title_sort_preserves_position_as_a_tiebreaker_in_both_directions() {
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let mut db = Collection::new("Projects");
         let x = db.add_record(&mut pages, "ÄBC");
         let y = db.add_record(&mut pages, "äbc");
@@ -1133,7 +1237,7 @@ mod tests {
 
     #[test]
     fn typed_sorts_keep_unset_last_in_either_direction_and_filter_zero() {
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let mut db = Collection::new("Projects");
         let n = db.add_property("Estimate", PropertyKind::Number);
         let zero = db.add_record(&mut pages, "Z");
@@ -1175,7 +1279,7 @@ mod tests {
 
     #[test]
     fn tag_rules_use_stable_choices_and_any_rules_do_not_guess_record_defaults() {
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let mut db = Collection::new("Projects");
         let atlas = db.add_record(&mut pages, "Atlas");
         let beacon = db.add_record(&mut pages, "Beacon");
@@ -1268,7 +1372,7 @@ mod tests {
             op: Operator::OnOrAfter,
             value: None,
         });
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let record = db.add_record(&mut pages, "Project");
         assert_eq!(db.rows(&pages, &view, &ComputedValues::default()), [record]);
         assert!(view.accepts_calendar_date(earlier));
@@ -1366,7 +1470,7 @@ mod tests {
         let checkbox = db.add_property("Ready", PropertyKind::Checkbox);
         let title = db.add_property("Comment", PropertyKind::Text);
         let relation = db.add_relation("Related", db.id);
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let zero = db.add_record(&mut pages, "Zero");
         let six = db.add_record(&mut pages, "Six");
         let empty = db.add_record(&mut pages, "Empty");

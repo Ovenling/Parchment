@@ -270,14 +270,15 @@ impl Notebook {
                 self.navigate(Route::Collection(id));
             }
             Ok(id) => {
-                if let Some(db) = self
+                let owner = self
                     .workspace
                     .collections
                     .values()
                     .find(|db| db.records.contains_key(&id))
-                {
+                    .map(|db| db.id);
+                if let Some(owner) = owner {
                     self.navigate(Route::Record {
-                        collection: db.id,
+                        collection: owner,
                         page: id,
                     });
                 } else {

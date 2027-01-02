@@ -11,7 +11,7 @@ use crate::{
         Property, PropertyKind, Sort, Value, View, computed::ComputedValues,
     },
     menu,
-    model::{Id, Page, Workspace, new_id},
+    model::{Id, Page, SharedMap, Workspace, new_id},
     theme::{self, Icon, bold},
 };
 
@@ -1676,11 +1676,7 @@ pub(crate) fn record_value(
     }
 }
 
-pub(crate) fn display_value(
-    property: &Property,
-    value: &Value,
-    pages: &BTreeMap<Id, Page>,
-) -> String {
+pub(crate) fn display_value(property: &Property, value: &Value, pages: &SharedMap<Page>) -> String {
     match value {
         Value::Number(number) => format_number(property, *number),
         _ => value.display_with_pages(&property.options, pages),
@@ -1858,7 +1854,7 @@ fn select_cell(
 struct RecordCellContext<'a> {
     collection: Id,
     current: Id,
-    pages: &'a BTreeMap<Id, Page>,
+    pages: &'a SharedMap<Page>,
     targets: &'a RelationTargets,
     computed: &'a ComputedValues,
 }

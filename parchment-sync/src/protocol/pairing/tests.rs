@@ -79,3 +79,23 @@ fn acceptance_must_be_signed_by_the_selected_device() -> Result<()> {
     assert!(worker.join().unwrap().is_err());
     Ok(())
 }
+
+#[test]
+fn approval_read_allows_the_full_five_minute_pairing_window() -> Result<()> {
+    let caller = browser("Butter Roll")?;
+    let mut target = browser("Honey Cake")?;
+    let connect = caller.invite(target.local())?;
+    let worker = thread::spawn(move || connect.send(&Stop::new()));
+    target.pending = Some(target.queue.recv_timeout(Duration::from_secs(5))?);
+    let invitation = target
+        .incoming(std::slice::from_ref(caller.local()))
+        .unwrap();
+    let receiver = thread::spawn(move || invitation.accept(target, &Stop::new()));
+    let accepted = worker.join().unwrap()?;
+    let timeout = accepted.link.channel.socket()?.read_timeout()?.unwrap();
+    drop(accepted);
+    assert!(receiver.join().unwrap().is_err());
+    assert_eq!(TIMEOUT, Duration::from_secs(300));
+    assert!(timeout >= TIMEOUT - Duration::from_secs(10));
+    Ok(())
+}

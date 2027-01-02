@@ -563,7 +563,7 @@ pub(in crate::database_ui) fn timeline(
     ui: &mut Ui,
     view: &View,
     db: &mut Collection,
-    pages: &mut BTreeMap<Id, Page>,
+    pages: &mut SharedMap<Page>,
     rows: ViewRows<'_>,
     height: f32,
     record: &mut RecordSelection,
@@ -771,7 +771,7 @@ mod tests {
         let mut db = Collection::new("Tasks");
         let date = db.add_property("Date", PropertyKind::Date);
         let relation = db.add_relation("Depends on", db.id);
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let [a, b] = ["First", "Second"].map(|name| db.add_record(&mut pages, name));
         let day = NaiveDate::from_ymd_opt(2026, 12, 13).unwrap();
         let dates = timeline_dates(day, 7);

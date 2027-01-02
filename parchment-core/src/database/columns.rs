@@ -251,7 +251,7 @@ fn convert_value(
     value: &Value,
     old: &Property,
     column: &mut Property,
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
 ) -> Option<Value> {
     use PropertyKind::*;
     let kind = column.kind;

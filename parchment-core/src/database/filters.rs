@@ -450,7 +450,7 @@ mod tests {
         let status = db.properties[0].id;
         let done = db.properties[0].options[2].id;
         let priority = db.add_property("Priority", PropertyKind::Number);
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let ready = db.add_record(&mut pages, "A");
         let waiting = db.add_record(&mut pages, "B");
         let done_too_late = db.add_record(&mut pages, "C");

@@ -293,7 +293,7 @@ mod tests {
     #[test]
     fn three_new_views_fit_narrow_panes_without_creating_records() {
         let mut db = Collection::new("Readings");
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let when = db.add_property("Measurement date", PropertyKind::Date);
         let amount = db.add_property("The long name of the measured value", PropertyKind::Number);
         let record = db.add_record(&mut pages, "One");
@@ -368,7 +368,7 @@ mod interaction {
             let mut db = Collection::new("Readings");
             let date = db.add_property("When", PropertyKind::Date);
             let amount = db.add_property("Value", PropertyKind::Number);
-            let mut pages = BTreeMap::new();
+            let mut pages = SharedMap::default();
             let a = db.add_record(&mut pages, "Visible");
             let b = db.add_record(&mut pages, "Other");
             for (id, day, n) in [(a, 1, 42.), (b, 2, 11.)] {

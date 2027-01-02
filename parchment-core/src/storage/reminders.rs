@@ -25,8 +25,7 @@ pub(super) fn read<T>(db: &Connection, project: impl FnOnce(&Workspace) -> T) ->
             let page = Id::parse_str(row.get_ref(1)?.as_str()?)?;
             collection_for(&mut w.collections, row)?
                 .records
-                .entry(page)
-                .or_default();
+                .get_or_default(page);
         }
     }
 
@@ -50,8 +49,7 @@ pub(super) fn read<T>(db: &Connection, project: impl FnOnce(&Workspace) -> T) ->
             ensure!(w.pages.contains_key(&page), "Missing reminder record");
             collection_for(&mut w.collections, row)?
                 .records
-                .entry(page)
-                .or_default()
+                .get_or_default(page)
                 .insert(field, value);
         }
     }

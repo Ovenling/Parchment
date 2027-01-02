@@ -1,6 +1,10 @@
 //! The editor always owns plain query text. A completion replaces just the
 //! operator under the caret, including when there are terms on both sides.
-use super::{choices::Choice, query::Operator, *};
+use super::{
+    choices::{Items, Locations},
+    query::Operator,
+    *,
+};
 use egui::{
     text::{CCursor, CCursorRange},
     text_edit::{TextEditOutput, TextEditState},
@@ -13,11 +17,12 @@ mod tests;
 #[derive(Default)]
 pub(super) struct Completion {
     menu: Option<Menu>,
+    pub(super) locations: Locations,
 }
 
 struct Menu {
     op: Operator,
-    items: Vec<Choice>,
+    items: Items,
     selected: usize,
     replacing: bool,
 }
@@ -253,7 +258,25 @@ impl Completion {
                 .and_then(|s| s.cursor.char_range())
                 .and_then(|r| r.single())
         {
-            self.menu = Menu::at(w, raw, byte_index(raw, at), false, None);
+            self.menu = Menu::at(
+                &mut self.locations,
+                w,
+                raw,
+                byte_index(raw, at),
+                false,
+                None,
+            );
+        }
+    }
+
+    pub(super) fn invalidate_locations(&mut self) {
+        self.locations = Locations::default();
+        if self
+            .menu
+            .as_ref()
+            .is_some_and(|menu| matches!(menu.items, Items::Places { .. }))
+        {
+            self.reset();
         }
     }
 
@@ -350,7 +373,8 @@ impl Completion {
                 .char_range()
                 .and_then(|r| r.single())
                 .map(|c| byte_index(raw, c));
-            let next = pos.and_then(|at| Menu::at(w, raw, at, clicked, active));
+            let next =
+                pos.and_then(|at| Menu::at(&mut self.locations, w, raw, at, clicked, active));
             if let Some(menu) = &next
                 && menu.replacing
             {
@@ -396,7 +420,7 @@ impl Completion {
                 )
             };
             if let Some(i) = choice
-                && let Some(choice) = menu.items.get(i)
+                && let Some(choice) = menu.items.get(w, i)
             {
                 commit(ui.ctx(), id, raw, &menu.op, &choice.value);
                 self.menu = None;
@@ -422,6 +446,7 @@ impl Completion {
 
 impl Menu {
     fn at(
+        locations: &mut Locations,
         w: &Workspace,
         raw: &str,
         pos: usize,
@@ -465,10 +490,8 @@ impl Menu {
                 return None;
             }
             let partial = &raw[op.value_start..pos];
-            let mut items = choices::choices(w, "in", partial);
-            let folded = partial.to_lowercase();
-            items.retain(|item| item.label.to_lowercase().contains(&folded));
-            if items.is_empty() {
+            let items = locations.matching(w, partial, true);
+            if items.len() == 0 {
                 return None;
             }
             op.range.end = pos;
@@ -489,15 +512,9 @@ impl Menu {
         if !replacing && op.valid && !location {
             return None;
         }
-        let items = choices::choices(w, &op.name, if replacing { "" } else { &op.value });
+        let items = locations.choices(w, &op.name, if replacing { "" } else { &op.value });
         let selected = if replacing {
-            items
-                .iter()
-                .position(|c| {
-                    c.value == raw[op.value_start..op.range.end]
-                        || c.value.eq_ignore_ascii_case(&op.value)
-                })
-                .unwrap_or(0)
+            items.position(w, &raw[op.value_start..op.range.end], &op.value)
         } else {
             0
         };
@@ -579,7 +596,7 @@ impl Menu {
                             .color(theme::palette().muted),
                     );
                 });
-                if self.items.is_empty() {
+                if self.items.len() == 0 {
                     let hint = match self.op.name.as_str() {
                         "in" => "No matching pages or databases",
                         "type" => "No matching content types",
@@ -601,7 +618,7 @@ impl Menu {
                 let moved = ui.input(|i| i.pointer.delta() != egui::Vec2::ZERO);
                 list.show_rows(ui, size, self.items.len(), |ui, range| {
                     for i in range {
-                        let item = &self.items[i];
+                        let item = self.items.get(w, i).unwrap();
                         let (rect, row) = ui
                             .allocate_exact_size(vec2(ui.available_width(), size), Sense::click());
                         let row = row
@@ -632,7 +649,7 @@ impl Menu {
                                 ),
                             );
                         let mut job = egui::text::LayoutJob::simple_singleline(
-                            item.label.clone(),
+                            item.label,
                             bold(14.),
                             theme::palette().ink,
                         );

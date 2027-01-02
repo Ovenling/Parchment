@@ -246,7 +246,7 @@ pub(in crate::database_ui) fn pivot(
     ui: &mut Ui,
     view: &View,
     db: &mut Collection,
-    pages: &mut BTreeMap<Id, Page>,
+    pages: &mut SharedMap<Page>,
     rows: ViewRows<'_>,
     height: f32,
     record: &mut RecordSelection,
@@ -324,7 +324,7 @@ fn sparse_totals_and_drilldown_respect_filtered_order_and_weighted_averages() {
     assert_eq!(config.pivot_rows, Some(status));
     assert_eq!(config.pivot_columns, Some(paid));
     config.measure = Some((amount, Calculation::Average));
-    let mut pages = BTreeMap::new();
+    let mut pages = SharedMap::default();
     let [a, b, c, hidden] = ["A", "B", "C", "D"].map(|name| db.add_record(&mut pages, name));
     for (id, v) in [(a, 12.), (b, 16.), (c, 2.), (hidden, 280.)] {
         let cells = db.records.get_mut(&id).unwrap();

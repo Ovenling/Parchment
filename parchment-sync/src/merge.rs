@@ -80,12 +80,14 @@ impl<T> Three<Option<T>> {
     }
 }
 
-fn keys<K: Ord + Copy, T>(maps: Three<&BTreeMap<K, T>>) -> BTreeSet<K> {
+fn keys<'a, K: Ord + Copy + 'a, T: 'a>(
+    maps: Three<impl IntoIterator<Item = (&'a K, &'a T)>>,
+) -> BTreeSet<K> {
     maps.base
-        .keys()
-        .chain(maps.local.keys())
-        .chain(maps.remote.keys())
-        .copied()
+        .into_iter()
+        .chain(maps.local)
+        .chain(maps.remote)
+        .map(|(&key, _)| key)
         .collect()
 }
 
@@ -335,6 +337,19 @@ impl Merge<'_> {
         .cloned()
     }
 
+    fn map_value<T: PartialEq + Clone>(
+        &mut self,
+        item: Three<Option<&T>>,
+        label: impl FnOnce() -> String,
+        summary: impl Fn(&T) -> String,
+    ) -> Option<T> {
+        let side = item.automatic().unwrap_or_else(|| {
+            let describe = |value: Option<&T>| value.map_or_else(|| "Deleted".into(), &summary);
+            self.conflict(&label(), describe(item.local), describe(item.remote))
+        });
+        item.take(side).cloned()
+    }
+
     fn map<K: Copy + Ord, T: PartialEq + Clone>(
         &mut self,
         v: Three<&BTreeMap<K, T>>,
@@ -344,13 +359,8 @@ impl Merge<'_> {
         keys(v)
             .into_iter()
             .filter_map(|id| {
-                let item = v.map(|m| m.get(&id));
-                let side = item.automatic().unwrap_or_else(|| {
-                    let describe =
-                        |value: Option<&T>| value.map_or_else(|| "Deleted".into(), &summary);
-                    self.conflict(&label(id), describe(item.local), describe(item.remote))
-                });
-                Some((id, item.take(side)?.clone()))
+                let value = self.map_value(v.map(|m| m.get(&id)), || label(id), &summary)?;
+                Some((id, value))
             })
             .collect()
     }
@@ -866,11 +876,18 @@ impl Merge<'_> {
                 values.map(|value| (row, value))
             })
             .collect();
-        db.tracking.parents = self.map(
-            v.map(|db| &db.tracking.parents),
-            |id| format!("{name} · Parent of {}", workspace.base.item_name(id)),
-            |id| workspace.base.item_name(*id).to_owned(),
-        );
+        let parents = v.map(|db| &db.tracking.parents);
+        db.tracking.parents = keys(parents)
+            .into_iter()
+            .filter_map(|id| {
+                let parent = self.map_value(
+                    parents.map(|m| m.get(&id)),
+                    || format!("{name} · Parent of {}", workspace.base.item_name(id)),
+                    |id| workspace.base.item_name(*id).to_owned(),
+                )?;
+                Some((id, parent))
+            })
+            .collect();
         let layout = v.map(|db| &db.tracking.layout);
         let out = &mut db.tracking.layout;
         out.order = self.sequence(

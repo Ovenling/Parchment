@@ -287,7 +287,7 @@ Pairing is optional and specific to one workspace. Each device keeps a complete 
 
 1. On both devices, open **Settings → LAN sync** on the same trusted local network. Keep the workspaces unlocked and this screen open. Parchment gives each installation a random name such as **Golden Croissant**. Use the pencil to rename it, including when two devices have the same name. Other linked workspaces pick up the new name the next time foreground sync starts.
 2. On the device with the workspace you want to share, choose **Share workspace** beside the receiving device under **Nearby devices**. The receiving device downloads a linked copy. After pairing, changes sync both ways.
-3. Choose **Accept** on the receiving device, then **Confirm** on the sharing device. Only then does the receiving device see the workspace name. Pending requests expire after 60 seconds. You can decline or leave LAN sync before joining.
+3. Choose **Accept** on the receiving device, then **Confirm** on the sharing device. Only then does the receiving device see the workspace name. Pending requests expire after 5 minutes. You can decline or leave LAN sync before joining.
 4. On the receiving device, check the workspace name. Choose **Keep separate** (the default) and **Create linked copy** to leave your current workspace untouched, or choose **Merge** to review what to copy. Turn on **Protect this copy with a password** to encrypt the new copy on this device.
 5. To add another device, repeat these steps with any paired device. The others learn about it as they sync.
 

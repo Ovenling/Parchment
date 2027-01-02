@@ -7,7 +7,7 @@ fn parents(
     db: &Collection,
     row: Id,
     targets: &RelationTargets,
-    pages: &BTreeMap<Id, Page>,
+    pages: &SharedMap<Page>,
     query: &str,
 ) -> Vec<Id> {
     let mut children = BTreeMap::<Id, Vec<Id>>::new();
@@ -40,7 +40,7 @@ fn parents(
 pub(super) fn show(
     ui: &mut Ui,
     db: &mut Collection,
-    pages: &mut BTreeMap<Id, Page>,
+    pages: &mut SharedMap<Page>,
     row: Id,
     targets: &RelationTargets,
     selection: &mut RecordSelection,

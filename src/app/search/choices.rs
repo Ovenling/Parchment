@@ -42,14 +42,111 @@ pub(super) const STATES: &[(&str, &str, Icon)] = &[
     ("Completed tasks", "done", Icon::CheckSquare),
 ];
 
-pub(super) fn choices(w: &Workspace, name: &str, partial: &str) -> Vec<Choice> {
-    let query = partial.trim().to_lowercase();
-    match name {
-        "in" => locations(w, &query),
-        "type" => keywords(TYPES, name, &query),
-        "is" => keywords(STATES, name, &query),
-        "on" | "before" | "after" => dates(Local::now().date_naive(), &query),
-        _ => vec![],
+#[derive(Default)]
+pub(super) struct Locations(Option<std::sync::Arc<[Location]>>);
+
+pub(super) struct Location {
+    id: Id,
+    lower: String,
+    owner: Option<Id>,
+    duplicate: bool,
+}
+
+pub(super) enum Items {
+    Fixed(Vec<Choice>),
+    Places {
+        index: std::sync::Arc<[Location]>,
+        matches: Vec<usize>,
+        selected: Option<Id>,
+    },
+}
+
+impl Items {
+    pub fn len(&self) -> usize {
+        match self {
+            Self::Fixed(items) => items.len(),
+            Self::Places { matches, .. } => matches.len(),
+        }
+    }
+
+    pub fn get(&self, w: &Workspace, i: usize) -> Option<Choice> {
+        match self {
+            Self::Fixed(items) => items.get(i).cloned(),
+            Self::Places {
+                index,
+                matches,
+                selected,
+            } => {
+                let entry = &index[*matches.get(i)?];
+                Some(entry.choice(w, *selected == Some(entry.id)))
+            }
+        }
+    }
+
+    pub fn position(&self, w: &Workspace, raw: &str, value: &str) -> usize {
+        match self {
+            Self::Fixed(items) => items
+                .iter()
+                .position(|c| c.value == raw || c.value.eq_ignore_ascii_case(value)),
+            Self::Places { index, matches, .. } => {
+                let id = Id::parse_str(raw).ok();
+                matches.iter().position(|&i| {
+                    let entry = &index[i];
+                    if entry.duplicate {
+                        Some(entry.id) == id
+                    } else {
+                        w.item_name(entry.id).trim() == value
+                    }
+                })
+            }
+        }
+        .unwrap_or(0)
+    }
+}
+
+impl Locations {
+    pub fn all(&mut self, w: &Workspace) -> &[Location] {
+        self.0.get_or_insert_with(|| locations(w))
+    }
+
+    pub fn matching(&mut self, w: &Workspace, partial: &str, literal: bool) -> Items {
+        let index = self.0.get_or_insert_with(|| locations(w)).clone();
+        let query = partial.trim().to_lowercase();
+        let selected = Id::parse_str(&query).ok();
+        // The index already orders equal scores by normalized title and ID.
+        let mut buckets: [Vec<usize>; 5] = Default::default();
+        let folded = literal.then(|| partial.to_lowercase());
+        for (i, entry) in index.iter().enumerate() {
+            if folded.as_ref().is_some_and(|s| !entry.lower.contains(s)) {
+                continue;
+            }
+            let score = if selected == Some(entry.id) {
+                0
+            } else if let Some(score) = rank(&entry.lower, &query) {
+                score
+            } else {
+                continue;
+            };
+            buckets[score as usize].push(i);
+        }
+        Items::Places {
+            index,
+            matches: buckets.into_iter().flatten().collect(),
+            selected,
+        }
+    }
+
+    pub fn choices(&mut self, w: &Workspace, name: &str, partial: &str) -> Items {
+        if name == "in" {
+            return self.matching(w, partial, false);
+        }
+        let query = partial.trim().to_lowercase();
+        Items::Fixed(match name {
+            "type" => keywords(TYPES, name, &query),
+            "is" => keywords(STATES, name, &query),
+            "on" | "before" | "after" => dates(Local::now().date_naive(), &query),
+            _ => vec![],
+        })
     }
 }
 
@@ -109,7 +206,7 @@ fn keywords(items: &[(&str, &str, Icon)], name: &str, query: &str) -> Vec<Choice
     rows.into_iter().map(|(_, row)| row).collect()
 }
 
-fn locations(w: &Workspace, query: &str) -> Vec<Choice> {
+fn locations(w: &Workspace) -> std::sync::Arc<[Location]> {
     let hidden = w.hidden_pages();
     let mut owners = BTreeMap::new();
     let mut ids = Vec::new();
@@ -120,54 +217,54 @@ fn locations(w: &Workspace, query: &str) -> Vec<Choice> {
         }
     }
     ids.extend(w.pages.keys().filter(|id| !hidden.contains(id)).copied());
-    let selected = Id::parse_str(query).ok();
-    let mut matches: Vec<_> = ids
+    let mut entries: Vec<_> = ids
         .into_iter()
-        .filter_map(|id| {
-            let name = w.item_name(id).trim().to_lowercase();
-            let score = if selected == Some(id) {
-                0
-            } else {
-                rank(&name, query)?
-            };
-            Some((score, name, id))
+        .map(|id| Location {
+            id,
+            lower: w.item_name(id).trim().to_lowercase(),
+            owner: owners.get(&id).copied(),
+            duplicate: false,
         })
         .collect();
-    matches.sort_unstable();
-    // Equal names are adjacent. Preserve the exact target across renames if
-    // a name by itself would include a different page or database as well.
-    matches
-        .iter()
-        .enumerate()
-        .map(|(i, (_, lower, id))| {
-            let duplicate = i > 0 && matches[i - 1].1 == *lower
-                || matches.get(i + 1).is_some_and(|m| m.1 == *lower);
-            let label = w.item_name(*id).trim();
-            let value = if duplicate || selected == Some(*id) {
-                id.to_string()
-            } else {
-                format!("\"{}\"", label.replace('\\', "\\\\").replace('"', "\\\""))
-            };
-            let (kind, icon, parent) = if let Some(db) = w.collections.get(id) {
-                ("Database", Icon::Table, db.parent)
-            } else if let Some(&owner) = owners.get(id) {
-                ("Record", Icon::FileText, Some(owner))
-            } else {
-                ("Page", Icon::FileText, w.parent(*id))
-            };
-            let detail = match parent.filter(|p| !hidden.contains(p)) {
-                Some(p) => format!("{kind} · {}", w.item_name(p)),
-                None => kind.to_owned(),
-            };
-            Choice {
-                label: label.into(),
-                value,
-                detail,
-                icon,
-                location: Some(*id),
+    entries.sort_unstable_by(|a, b| (&a.lower, a.id).cmp(&(&b.lower, b.id)));
+    for group in entries.chunk_by_mut(|a, b| a.lower == b.lower) {
+        if group.len() > 1 {
+            for entry in group {
+                entry.duplicate = true;
             }
-        })
-        .collect()
+        }
+    }
+    entries.into()
+}
+
+impl Location {
+    pub fn choice(&self, w: &Workspace, by_id: bool) -> Choice {
+        let id = self.id;
+        let label = w.item_name(id).trim();
+        let value = if self.duplicate || by_id {
+            id.to_string()
+        } else {
+            format!("\"{}\"", label.replace('\\', "\\\\").replace('"', "\\\""))
+        };
+        let (kind, icon, parent) = if let Some(db) = w.collections.get(&id) {
+            ("Database", Icon::Table, db.parent)
+        } else if let Some(owner) = self.owner {
+            ("Record", Icon::FileText, Some(owner))
+        } else {
+            ("Page", Icon::FileText, w.parent(id))
+        };
+        let detail = match parent.filter(|p| !w.is_hidden(*p)) {
+            Some(p) => format!("{kind} · {}", w.item_name(p)),
+            None => kind.to_owned(),
+        };
+        Choice {
+            label: label.into(),
+            value,
+            detail,
+            icon,
+            location: Some(id),
+        }
+    }
 }
 
 fn dates(today: NaiveDate, query: &str) -> Vec<Choice> {
@@ -240,6 +337,32 @@ mod tests {
     use super::super::query::Query;
     use super::*;
     use crate::database::Collection;
+
+    fn choices(w: &Workspace, name: &str, partial: &str) -> Vec<Choice> {
+        let items = Locations::default().choices(w, name, partial);
+        (0..items.len()).map(|i| items.get(w, i).unwrap()).collect()
+    }
+
+    #[test]
+    fn location_queries_share_the_index_until_workspace_invalidation() {
+        let mut w = Workspace::default();
+        let id = w.add_page("Coffee break", None);
+        let mut search = super::super::Search::default();
+        let cache = &mut search.completion.locations;
+        let first = cache.matching(&w, "cb", false);
+        let next = cache.matching(&w, "Coffee b", true);
+        assert_eq!(first.get(&w, 0).unwrap().location, Some(id));
+        let (Items::Places { index: a, .. }, Items::Places { index: b, .. }) = (&first, &next)
+        else {
+            panic!()
+        };
+        assert!(std::sync::Arc::ptr_eq(a, b));
+        w.pages.get_mut(&id).unwrap().title = "Tea".into();
+        search.invalidate();
+        let cache = &mut search.completion.locations;
+        assert_eq!(cache.matching(&w, "Coffee", false).len(), 0);
+        assert_eq!(cache.matching(&w, "Tea", false).len(), 1);
+    }
 
     #[test]
     fn keyword_suggestions_use_supported_operator_spellings() {

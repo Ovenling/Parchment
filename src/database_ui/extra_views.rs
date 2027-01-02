@@ -67,7 +67,7 @@ fn box_style(response: &Response, selected: bool) -> (Color32, Stroke) {
 
 pub(super) struct Records<'a> {
     db: &'a Collection,
-    pages: &'a BTreeMap<Id, Page>,
+    pages: &'a SharedMap<Page>,
     computed: &'a ComputedValues,
     properties: Vec<&'a Property>,
     show_icon: bool,
@@ -76,7 +76,7 @@ pub(super) struct Records<'a> {
 impl<'a> Records<'a> {
     pub(super) fn new(
         db: &'a Collection,
-        pages: &'a BTreeMap<Id, Page>,
+        pages: &'a SharedMap<Page>,
         view: &View,
         computed: &'a ComputedValues,
     ) -> Self {
@@ -192,7 +192,7 @@ fn missing_field(
     ui: &mut Ui,
     view: &View,
     db: &mut Collection,
-    pages: &mut BTreeMap<Id, Page>,
+    pages: &mut SharedMap<Page>,
     record: &mut RecordSelection,
     hint: &str,
 ) {
@@ -450,7 +450,7 @@ impl GalleryLayout {
         first.min(end)..end
     }
 
-    fn for_rows(ui: &Ui, size: GallerySize, ids: &[Id], pages: &BTreeMap<Id, Page>) -> Arc<Self> {
+    fn for_rows(ui: &Ui, size: GallerySize, ids: &[Id], pages: &SharedMap<Page>) -> Arc<Self> {
         type Layouts = egui::cache::FramePublisher<egui::Id, Arc<GalleryLayout>>;
         let key = ui.make_persistent_id("gallery-layout");
         let cached = ui.memory_mut(|m| m.caches.cache::<Layouts>().get(&key).cloned());
@@ -618,7 +618,7 @@ mod tests {
         ctx.run_ui(Default::default(), |ui| {
             let page = Page::new("Before");
             let id = page.id;
-            let mut pages = BTreeMap::from([(id, page)]);
+            let mut pages = SharedMap::from_iter([(id, page)]);
             let initial = GalleryLayout::for_rows(ui, size, &[id], &pages);
             pages.get_mut(&id).unwrap().title = "After".into();
             assert!(Arc::ptr_eq(
@@ -654,7 +654,7 @@ mod tests {
         let ctx = egui::Context::default();
         theme::configure(&ctx);
         let mut db = Collection::new("Projects");
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let view = db.views[0].clone();
         let field = view.group_by.unwrap();
         let option = db.properties[0].options[0].id;
@@ -741,7 +741,7 @@ mod tests {
         let mut db = Collection::new("Projects");
         let field = db.add_property("Due", PropertyKind::Date);
         let view = db.views[0].clone();
-        let mut pages = BTreeMap::new();
+        let mut pages = SharedMap::default();
         let date = NaiveDate::from_ymd_opt(2026, 2, 28).unwrap();
         assert_eq!(timeline_dates(date, 2)[1], date.succ_opt().unwrap());
         let mut frame = |events| {

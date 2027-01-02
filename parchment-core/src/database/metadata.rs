@@ -6,9 +6,9 @@ use chrono::{Local, NaiveDateTime};
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct Tracking {
     pub next: u64,
-    pub stamps: BTreeMap<Id, Stamp>,
+    pub stamps: SharedMap<Stamp>,
     #[serde(default)]
-    pub parents: BTreeMap<Id, Id>,
+    pub parents: SharedMap<Id>,
     #[serde(default)]
     pub layout: RecordPreferences,
 }
@@ -45,7 +45,7 @@ impl Tracking {
         self.stamps.get(&row).map(|stamp| stamp.edited)
     }
 
-    pub(crate) fn retain(&mut self, records: &BTreeMap<Id, BTreeMap<Id, Value>>) {
+    pub(crate) fn retain(&mut self, records: &SharedMap<BTreeMap<Id, Value>>) {
         self.stamps.retain(|id, _| records.contains_key(id));
         self.parents
             .retain(|id, parent| records.contains_key(id) && records.contains_key(parent));
