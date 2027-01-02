@@ -46,7 +46,7 @@ build. Keep the app’s pinned inputs to maximize cache hits.
 Add this input at the top level of your system’s `flake.nix`.
 
 ```nix
-inputs.parchment.url = "github:Ovenling/Parchment/v0.1.2";
+inputs.parchment.url = "github:Ovenling/Parchment/v0.1.3";
 ```
 
 Bind the inputs in your existing `outputs` function with
@@ -93,7 +93,7 @@ grep -F ovenling.cachix.org /etc/nix/nix.conf
 
 ## Windows
 
-On Windows 11 x64, [verify the installer](docs/releases.md#windows-11-x64) from the release and run `Parchment-0.1.2-x64-setup.exe` for version 0.1.2. The installer is unsigned. Setup installs Parchment for the signed-in account under `%LOCALAPPDATA%\Programs\Parchment`. The Start menu includes **Parchment** and **Quick capture**. On the final screen, **Add a shortcut to the desktop** is checked by default. Close the editor before upgrading or uninstalling.
+On Windows 11 x64, [verify the installer](docs/releases.md#windows-11-x64) from the release and run `Parchment-0.1.3-x64-setup.exe` for version 0.1.3. The installer is unsigned. Setup installs Parchment for the signed-in account under `%LOCALAPPDATA%\Programs\Parchment`. The Start menu includes **Parchment** and **Quick capture**. On the final screen, **Add a shortcut to the desktop** is checked by default. Close the editor before upgrading or uninstalling.
 
 Uninstalling keeps your data by default. Checking **Also permanently delete all Parchment app data** removes all notebooks, attachments, settings, Quick Unlock records and sync state in [Parchment’s app folders](#desktop-settings-and-storage). Back up any notebooks you want to keep first. Workspaces saved elsewhere are kept. Upgrades and silent uninstalls keep your data.
 
